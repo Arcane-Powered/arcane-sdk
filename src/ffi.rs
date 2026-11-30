@@ -1445,6 +1445,252 @@ pub unsafe extern "C" fn arcane_sdk_last_error_json(buf: *mut c_char, len: usize
     })
 }
 
+/// List all save slots for this game as JSON into `buf`:
+/// `{"slots":[{"slot":"slot-1","size_bytes":128,"updated_at":"..."}]}`.
+///
+/// One synchronous loopback call — never from the render loop. Returns bytes
+/// written (>= 0), or `-1` not initialised, `-2` bad buffer, `-3` buffer too
+/// small, `-4` SDK error (readable with `arcane_sdk_last_error_json`).
+///
+/// # Safety
+///
+/// `buf` must be null or point to at least `len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn arcane_sdk_saves_list_json(buf: *mut c_char, len: usize) -> c_int {
+    guard(ARCANE_ERR_UNAVAILABLE, || {
+        if buf.is_null() || len == 0 {
+            return ARCANE_ERR_BAD_BUFFER;
+        }
+        let Some(client) = client_snapshot() else {
+            return ARCANE_ERR_NOT_INITIALIZED;
+        };
+        match client.saves().list() {
+            Ok(slots) => {
+                clear_error();
+                let json = serde_json::json!({ "slots": slots }).to_string();
+                write_str(&json, buf, len)
+            }
+            Err(err) => {
+                store_error(&err);
+                ARCANE_ERR_UNAVAILABLE
+            }
+        }
+    })
+}
+
+/// Read the raw bytes of a save slot into `buf`.
+///
+/// One synchronous loopback call — never from the render loop.
+/// Returns the byte count written (>= 0) on success, or:
+/// - `-1` when not initialised;
+/// - `-2` when `slot` is null or invalid UTF-8;
+/// - `-3` when `buf` is too small (`*out_size`, if non-null, receives the
+///   required byte length so the caller can allocate and retry);
+/// - `-4` when the slot does not exist (with `arcane_sdk_last_error_json` empty)
+///   or an SDK error occurred (readable with `arcane_sdk_last_error_json`).
+///
+/// # Safety
+///
+/// `slot` must be a valid NUL-terminated C string. `buf` must be null or point
+/// to at least `len` writable bytes. `out_size` must be null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn arcane_sdk_saves_read(
+    slot: *const c_char,
+    buf: *mut u8,
+    len: usize,
+    out_size: *mut usize,
+) -> c_int {
+    guard(ARCANE_ERR_UNAVAILABLE, || {
+        if slot.is_null() {
+            return ARCANE_ERR_BAD_BUFFER;
+        }
+        let Ok(slot_str) = CStr::from_ptr(slot).to_str() else {
+            return ARCANE_ERR_BAD_BUFFER;
+        };
+        let Some(client) = client_snapshot() else {
+            return ARCANE_ERR_NOT_INITIALIZED;
+        };
+        match client.saves().read(slot_str) {
+            Ok(Some(data)) => {
+                clear_error();
+                if !out_size.is_null() {
+                    *out_size = data.len();
+                }
+                if data.len() > len || (buf.is_null() && !data.is_empty()) {
+                    return ARCANE_ERR_BUFFER_TOO_SMALL;
+                }
+                if !data.is_empty() {
+                    std::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len());
+                }
+                data.len() as c_int
+            }
+            Ok(None) => {
+                clear_error();
+                if !out_size.is_null() {
+                    *out_size = 0;
+                }
+                ARCANE_ERR_UNAVAILABLE
+            }
+            Err(err) => {
+                store_error(&err);
+                ARCANE_ERR_UNAVAILABLE
+            }
+        }
+    })
+}
+
+/// Atomically write `data_len` bytes to a save slot (32 MiB max, 8 slots max).
+///
+/// One synchronous loopback call — never from the render loop. Returns `0` on
+/// success, `1` on a bad argument, `2` on an SDK error written into `err_buf`
+/// and `arcane_sdk_last_error_json`.
+///
+/// # Safety
+///
+/// `slot` must be a valid NUL-terminated C string. `data` must point to at
+/// least `data_len` readable bytes (or be null when `data_len == 0`). `err_buf`
+/// must be null or point to at least `err_len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn arcane_sdk_saves_write(
+    slot: *const c_char,
+    data: *const u8,
+    data_len: usize,
+    err_buf: *mut c_char,
+    err_len: usize,
+) -> c_int {
+    guard(ARCANE_ERR_SDK, || {
+        if slot.is_null() || (data.is_null() && data_len > 0) {
+            return ARCANE_ERR_ARGUMENT;
+        }
+        let Ok(slot_str) = CStr::from_ptr(slot).to_str() else {
+            return ARCANE_ERR_ARGUMENT;
+        };
+        let slice = if data_len == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(data, data_len)
+        };
+        let Some(client) = client_snapshot() else {
+            let err = SdkError::not_initialized("Arcane SDK is not initialised.");
+            write_err(&err, err_buf, err_len);
+            return ARCANE_ERR_SDK;
+        };
+        match client.saves().write(slot_str, slice) {
+            Ok(_) => {
+                clear_error();
+                ARCANE_OK
+            }
+            Err(err) => {
+                write_err(&err, err_buf, err_len);
+                ARCANE_ERR_SDK
+            }
+        }
+    })
+}
+
+/// Delete a save slot.
+///
+/// One synchronous loopback call — never from the render loop. Returns `0` on
+/// success (even if the slot did not exist), `1` on a bad argument, `2` on an
+/// SDK error written into `err_buf` and `arcane_sdk_last_error_json`.
+///
+/// # Safety
+///
+/// `slot` must be a valid NUL-terminated C string. `err_buf` must be null or
+/// point to at least `err_len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn arcane_sdk_saves_delete(
+    slot: *const c_char,
+    err_buf: *mut c_char,
+    err_len: usize,
+) -> c_int {
+    guard(ARCANE_ERR_SDK, || {
+        if slot.is_null() {
+            return ARCANE_ERR_ARGUMENT;
+        }
+        let Ok(slot_str) = CStr::from_ptr(slot).to_str() else {
+            return ARCANE_ERR_ARGUMENT;
+        };
+        let Some(client) = client_snapshot() else {
+            let err = SdkError::not_initialized("Arcane SDK is not initialised.");
+            write_err(&err, err_buf, err_len);
+            return ARCANE_ERR_SDK;
+        };
+        match client.saves().delete(slot_str) {
+            Ok(_) => {
+                clear_error();
+                ARCANE_OK
+            }
+            Err(err) => {
+                write_err(&err, err_buf, err_len);
+                ARCANE_ERR_SDK
+            }
+        }
+    })
+}
+
+/// Write the cloud-save sync status as JSON into `buf`:
+/// `{"status":"synced","cloud_enabled":true,"message":null}`.
+///
+/// `status` is one of `synced`, `syncing`, `conflict`, `offline`, `quota`.
+/// Returns bytes written (>= 0), or `-1` / `-2` / `-3` / `-4`.
+///
+/// # Safety
+///
+/// `buf` must be null or point to at least `len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn arcane_sdk_saves_status_json(buf: *mut c_char, len: usize) -> c_int {
+    guard(ARCANE_ERR_UNAVAILABLE, || {
+        if buf.is_null() || len == 0 {
+            return ARCANE_ERR_BAD_BUFFER;
+        }
+        let Some(client) = client_snapshot() else {
+            return ARCANE_ERR_NOT_INITIALIZED;
+        };
+        match client.saves().status() {
+            Ok(status) => {
+                clear_error();
+                let json = serde_json::to_string(&status).unwrap_or_default();
+                write_str(&json, buf, len)
+            }
+            Err(err) => {
+                store_error(&err);
+                ARCANE_ERR_UNAVAILABLE
+            }
+        }
+    })
+}
+
+/// Trigger an immediate cloud sync check for this game's saves.
+///
+/// One synchronous loopback call — never from the render loop. Returns `0` on
+/// success, `2` on an SDK error written into `err_buf` and
+/// `arcane_sdk_last_error_json`.
+///
+/// # Safety
+///
+/// `err_buf` must be null or point to at least `err_len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn arcane_sdk_saves_flush(err_buf: *mut c_char, err_len: usize) -> c_int {
+    guard(ARCANE_ERR_SDK, || {
+        let Some(client) = client_snapshot() else {
+            let err = SdkError::not_initialized("Arcane SDK is not initialised.");
+            write_err(&err, err_buf, err_len);
+            return ARCANE_ERR_SDK;
+        };
+        match client.saves().flush() {
+            Ok(_) => {
+                clear_error();
+                ARCANE_OK
+            }
+            Err(err) => {
+                write_err(&err, err_buf, err_len);
+                ARCANE_ERR_SDK
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

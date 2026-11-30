@@ -83,6 +83,7 @@ mod friends;
 mod net;
 mod p2p;
 mod paths;
+mod saves;
 mod session;
 mod ticket;
 
@@ -97,6 +98,10 @@ pub use p2p::{
     Lobby, LobbyEvent, LobbyMember, LobbyOptions, LobbyPollingState, LobbyQuery, LobbySummary, P2p,
     Visibility, JOIN_CODE_LEN, MAX_LOBBY_METADATA_BYTES, MAX_LOBBY_METADATA_KEY_LEN, MAX_LOBBY_METADATA_PAIRS,
     MAX_LOBBY_METADATA_VALUE_LEN, MAX_LOBBY_PAYLOAD_LEN, MAX_LOBBY_SEARCH_RESULTS,
+};
+pub use saves::{
+    SaveFlush, SaveSlot, SaveStatus, SaveSyncState, Saves, MAX_SAVE_SLOTS, MAX_SAVE_SLOT_BYTES,
+    MAX_SAVE_SLOT_LEN,
 };
 pub use session::{SessionSnapshot, TrackingState};
 

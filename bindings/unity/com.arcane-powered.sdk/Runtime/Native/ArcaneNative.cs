@@ -186,6 +186,31 @@ namespace ArcanePowered.Native
         [DllImport(Lib, CallingConvention = Cdecl)]
         internal static extern int arcane_sdk_net_is_open();
 
+        // --- Cloud saves ---------------------------------------------------
+
+        [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_saves_list_json(byte[] buf, UIntPtr len);
+
+        [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_saves_read(byte[] slot, byte[] buf, UIntPtr len, out UIntPtr out_size);
+
+        [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_saves_write(
+            byte[] slot,
+            byte[] data,
+            UIntPtr data_len,
+            byte[] err_buf,
+            UIntPtr err_len);
+
+        [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_saves_delete(byte[] slot, byte[] err_buf, UIntPtr err_len);
+
+        [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_saves_status_json(byte[] buf, UIntPtr len);
+
+        [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_saves_flush(byte[] err_buf, UIntPtr err_len);
+
         // --- Diagnostics ---------------------------------------------------
 
         [DllImport(Lib, CallingConvention = Cdecl)]

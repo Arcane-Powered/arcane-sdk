@@ -218,5 +218,28 @@ namespace ArcanePowered.Tests
             Assert.AreEqual(ArcaneErrorCode.NotHost, ArcaneError.ParseCode("not_host"));
             Assert.AreEqual(ArcaneErrorCode.RateLimited, ArcaneError.ParseCode("rate_limited"));
         }
+
+        [Test]
+        public void ReadsSaveSlotsAndStatusAndErrorCodes()
+        {
+            ArcaneSaveSlot slot = ArcaneSaveSlot.FromJson(ArcaneJson.Parse(
+                "{\"slot\":\"slot-1\",\"size_bytes\":4096,\"updated_at\":\"2026-11-30T12:00:00.000Z\"}"));
+            Assert.AreEqual("slot-1", slot.Slot);
+            Assert.AreEqual(4096, slot.SizeBytes);
+            Assert.AreEqual("2026-11-30T12:00:00.000Z", slot.UpdatedAt);
+
+            ArcaneSaveStatus status = ArcaneSaveStatus.FromJson(ArcaneJson.Parse(
+                "{\"status\":\"conflict\",\"cloud_enabled\":true,\"message\":\"local copy differs\"}"));
+            Assert.AreEqual(ArcaneSaveSyncState.Conflict, status.State);
+            Assert.IsTrue(status.CloudEnabled);
+            Assert.AreEqual("local copy differs", status.Message);
+
+            Assert.AreEqual(ArcaneErrorCode.SlotInvalid, ArcaneError.ParseCode("slot_invalid"));
+            Assert.AreEqual(ArcaneErrorCode.SlotTooLarge, ArcaneError.ParseCode("slot_too_large"));
+            Assert.AreEqual(ArcaneErrorCode.TooManySlots, ArcaneError.ParseCode("too_many_slots"));
+            Assert.AreEqual(ArcaneErrorCode.Offline, ArcaneError.ParseCode("offline"));
+            Assert.AreEqual(ArcaneErrorCode.Conflict, ArcaneError.ParseCode("conflict"));
+            Assert.AreEqual(ArcaneErrorCode.Quota, ArcaneError.ParseCode("quota"));
+        }
     }
 }

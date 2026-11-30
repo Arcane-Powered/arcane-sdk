@@ -29,6 +29,7 @@ namespace ArcanePowered
     public static class Arcane
     {
         private static readonly ArcaneAchievements AchievementsApi = new ArcaneAchievements();
+        private static readonly ArcaneSaves SavesApi = new ArcaneSaves();
         private static readonly ArcaneFriends FriendsApi = new ArcaneFriends();
         private static readonly ArcaneLobbies LobbiesApi = new ArcaneLobbies();
         private static readonly ArcaneNet NetApi = new ArcaneNet();
@@ -54,6 +55,12 @@ namespace ArcanePowered
         public static ArcaneAchievements Achievements
         {
             get { return AchievementsApi; }
+        }
+
+        /// <summary>Cloud-synced save slots managed by Arcane Powered.</summary>
+        public static ArcaneSaves Saves
+        {
+            get { return SavesApi; }
         }
 
         /// <summary>This player's friends, and their presence.</summary>

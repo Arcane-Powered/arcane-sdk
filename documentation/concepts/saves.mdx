@@ -1,0 +1,78 @@
+---
+title: Cloud Saves
+description: Slot-based local and cloud-synced saves managed by the Arcane Powered desktop app.
+---
+
+# Cloud Saves
+
+Games never talk to the cloud or object storage directly. Your game reads and writes named save slots through the Arcane Powered desktop app over loopback (`127.0.0.1:39284`). Arcane stores them atomically in a per-user, per-game folder (`<data_dir>/Arcane Powered/game-saves/<user_id>/<game_id>/`) and handles cloud synchronisation, chunking, versioning, offline queueing, and pre-launch conflict resolution.
+
+## Limits (installed games)
+
+| Limit | Value |
+|---|---|
+| Slot name | Strict kebab-case (`a-z`, `0-9`, single `-`), 1–64 chars (`status` and `flush` are reserved) |
+| Max payload per slot | **32 MiB** |
+| Max slots per game | **8 slots** |
+
+## Pre-launch sync & conflicts
+
+Before starting a game, the Arcane Powered desktop app checks the cloud head:
+- **Cloud newer, local unchanged**: silently restores the latest cloud save, then launches the game.
+- **Both sides changed**: opens a 2-choice prompt (*Keep this PC's save & launch* vs *Use cloud save & launch*). Closing the prompt cancels the launch.
+- **Offline / cloud unreachable**: launches immediately with the local save; any divergence is checked on the next online launch.
+- **End of session**: closing the game or ending the play session triggers a background cloud sync automatically. You can also trigger one explicitly with `saves().flush()`.
+
+## Rust
+
+```rust
+use arcane_sdk::ArcaneClient;
+
+let client = ArcaneClient::init()?;
+let saves = client.saves();
+
+saves.write("slot-1", b"{\"chapter\":3}")?;
+
+if let Some(bytes) = saves.read("slot-1")? {
+    println!("Loaded {} bytes", bytes.len());
+}
+
+for entry in saves.list()? {
+    println!("{} ({} bytes)", entry.slot, entry.size_bytes);
+}
+
+let status = saves.status()?;
+println!("sync status = {}", status.status.as_str());
+
+saves.flush()?;
+```
+
+## Unity (C#)
+
+```csharp
+using System.Text;
+using ArcanePowered;
+
+await Arcane.Saves.WriteAsync("slot-1", Encoding.UTF8.GetBytes("{\"chapter\":3}"));
+
+byte[] data = await Arcane.Saves.ReadAsync("slot-1");
+if (data != null)
+{
+    var json = Encoding.UTF8.GetString(data);
+}
+
+var slots = await Arcane.Saves.ListAsync();
+var status = await Arcane.Saves.StatusAsync();
+await Arcane.Saves.FlushAsync();
+```
+
+## Error codes
+
+| Code | Meaning |
+|---|---|
+| `slot_invalid` | Slot name is empty, longer than 64 chars, reserved (`status`/`flush`), or not kebab-case |
+| `slot_too_large` | Payload exceeds 32 MiB |
+| `too_many_slots` | Creating a 9th slot (overwrite or delete an existing slot first) |
+| `offline` | Cloud saves are offline or disabled (local slots still work) |
+| `conflict` | Local and cloud saves diverged and need resolution in the launcher |
+| `quota` | Cloud save storage or device limit was exceeded |
