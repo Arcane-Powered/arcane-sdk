@@ -72,6 +72,7 @@ pub struct ArcaneClient {
     device_hash: String,
     ownership: OwnershipStatus,
     ticket_expires_at: Option<i64>,
+    trial: bool,
     checked_at: i64,
     session: Arc<Session>,
     achievements: Arc<AchievementCache>,
@@ -105,6 +106,7 @@ impl ArcaneClient {
     /// `missing_game_id`, `invalid_game_id`, `ticket_missing`, `ticket_expired`,
     /// `ticket_invalid`, `device_mismatch`, `clock_rollback`, `not_owned`,
     /// `network_required`, `not_authenticated`, `arcane_unavailable`,
+    /// `access_expired`, `not_released`, `demo_build_required`,
     /// `ambiguous_session`, `internal`.
     pub fn init() -> Result<Self, SdkError> {
         let game_id = crate::paths::launch_game_id()?;
@@ -250,6 +252,14 @@ impl ArcaneClient {
         self.ownership == OwnershipStatus::Owned
     }
 
+    /// Whether the verified ticket is a free-period copy (`acc: "trial"`).
+    ///
+    /// For such a copy [`ArcaneClient::ticket_expires_at`] is also the end of
+    /// the player's access. `false` for a purchased copy and when DRM is off.
+    pub fn is_trial(&self) -> bool {
+        self.trial
+    }
+
     /// Unix timestamp of the ticket's `exp` claim, when a ticket was verified.
     pub fn ticket_expires_at(&self) -> Option<i64> {
         self.ticket_expires_at
@@ -384,6 +394,7 @@ impl ArcaneClient {
             device_hash: check.device_hash,
             ownership: check.status,
             ticket_expires_at: check.ticket_expires_at,
+            trial: check.trial,
             checked_at: now_unix(),
             session: Arc::new(Session::dormant(game_id, Arc::clone(&p2p))),
             achievements: Arc::new(AchievementCache::new()),
@@ -410,6 +421,7 @@ impl ArcaneClient {
             device_hash,
             ownership: OwnershipStatus::DrmDisabled,
             ticket_expires_at: None,
+            trial: false,
             checked_at: now_unix(),
             session: Arc::new(Session::dormant(game_id, Arc::clone(&p2p))),
             achievements: Arc::new(AchievementCache::new()),

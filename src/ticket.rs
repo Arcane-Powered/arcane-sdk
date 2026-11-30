@@ -50,6 +50,8 @@ pub(crate) struct OwnershipTicketClaims {
     pub dev: DevClaim,
     pub ver: i64,
     #[serde(default)]
+    pub acc: Option<String>,
+    #[serde(default)]
     pub iss: Option<String>,
     #[serde(default)]
     pub aud: Option<serde_json::Value>,
@@ -72,6 +74,7 @@ pub(crate) struct OwnershipCheck {
     pub user_id: Option<String>,
     pub ticket_expires_at: Option<i64>,
     pub device_hash: String,
+    pub trial: bool,
 }
 
 #[derive(Deserialize)]
@@ -254,6 +257,7 @@ pub(crate) fn check_ownership_offline(game_id: &str) -> Result<OwnershipCheck, S
             status: OwnershipStatus::DrmDisabled,
             user_id: Some(user_id),
             ticket_expires_at: None,
+            trial: false,
         });
     }
 
@@ -278,6 +282,7 @@ pub(crate) fn check_ownership_offline(game_id: &str) -> Result<OwnershipCheck, S
 
     Ok(OwnershipCheck {
         status: OwnershipStatus::Owned,
+        trial: verified.claims.acc.as_deref() == Some("trial"),
         user_id: Some(user_id),
         device_hash: verified.device_hash,
         ticket_expires_at: Some(verified.claims.exp),

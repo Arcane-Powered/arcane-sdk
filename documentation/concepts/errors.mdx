@@ -47,6 +47,9 @@ match ArcaneClient::init() {
 | `device_mismatch` | Ticket bound to another machine | Refresh ownership on this machine while online. Context shows both fingerprints | no |
 | `clock_rollback` | System clock earlier than the ticket or the last-seen time | Enable automatic date & time, then retry | no |
 | `not_owned` | Cloud confirmed this account does not own the title | Send the player to the Arcane Store or marketplace | no |
+| `access_expired` | The copy is a free-period trial whose access has ended | Offer the full game; retrying does not help | no |
+| `not_released` | The copy is a pre-order and the release date has not passed | Show a pre-order screen until the release date | no |
+| `demo_build_required` | The copy is a demo but the installed build is the full game | Install the demo build, or buy the full game | no |
 | `network_required` | No usable offline ticket and the refresh needs the network | Connect to the internet, open Arcane, retry | yes |
 | `not_authenticated` | Nobody is signed in — either Arcane says so, or `session.json` records a signed-out state | Sign in to the Arcane desktop app, then retry | yes |
 | `arcane_unavailable` | Could not reach or launch the Arcane desktop app | Install or launch Arcane Powered. Context shows the port and how long the SDK waited | yes |
@@ -72,7 +75,7 @@ match ArcaneClient::init() {
 
 Can return any code in the table except `not_initialized`.
 
-`missing_game_id` and `invalid_game_id` come first, before any filesystem or network work: init reads the game id from `ARCANE_GAME_ID`, which Arcane Powered sets when it launches your game. If the cached `drm_enabled` flag is `false`, init succeeds with `DrmDisabled` and never reaches the ticket codes. When the offline check returns `ticket_missing` or `ticket_expired`, init contacts Arcane desktop (and may open it), which adds `not_owned`, `network_required`, `not_authenticated` and `arcane_unavailable` to the possible outcomes.
+`missing_game_id` and `invalid_game_id` come first, before any filesystem or network work: init reads the game id from `ARCANE_GAME_ID`, which Arcane Powered sets when it launches your game. If the cached `drm_enabled` flag is `false`, init succeeds with `DrmDisabled` and never reaches the ticket codes. When the offline check returns `ticket_missing` or `ticket_expired`, init contacts Arcane desktop (and may open it), which adds `not_owned`, `access_expired`, `not_released`, `demo_build_required`, `network_required`, `not_authenticated` and `arcane_unavailable` to the possible outcomes.
 
 The play session opened by `init` never surfaces an error. When the desktop app is missing, older than the session routes (`feature_unavailable`), or simply unhappy, tracking stays `Pending` and the SDK retries every 60 seconds. Read `client.session().tracking` if you want to know.
 

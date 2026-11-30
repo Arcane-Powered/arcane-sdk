@@ -20,6 +20,7 @@ impl ArcaneClient {
     pub fn device_hash(&self) -> &str;
     pub fn ownership(&self) -> OwnershipStatus;
     pub fn is_owned(&self) -> bool;
+    pub fn is_trial(&self) -> bool;
     pub fn ticket_expires_at(&self) -> Option<i64>;
     pub fn checked_at(&self) -> i64;
 
@@ -56,7 +57,7 @@ Reads and validates the game id, short-circuits to `DrmDisabled` when the cached
 
 It then opens the play session and starts the `arcane-session` thread. That never blocks init and never fails it: if the desktop app is unreachable, tracking stays `Pending` and retries every 60 seconds, without ever opening the deep link. See [Session](/concepts/session).
 
-**Errors:** `missing_game_id`, `invalid_game_id`, `ticket_missing`, `ticket_expired`, `ticket_invalid`, `device_mismatch`, `clock_rollback`, `not_owned`, `network_required`, `not_authenticated`, `arcane_unavailable`, `ambiguous_session`, `internal`. Full causes and fixes: [Errors](/concepts/errors#error-codes).
+**Errors:** `missing_game_id`, `invalid_game_id`, `ticket_missing`, `ticket_expired`, `ticket_invalid`, `device_mismatch`, `clock_rollback`, `not_owned`, `access_expired`, `not_released`, `demo_build_required`, `network_required`, `not_authenticated`, `arcane_unavailable`, `ambiguous_session`, `internal`. Full causes and fixes: [Errors](/concepts/errors#error-codes).
 
 ### `refresh`
 

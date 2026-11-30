@@ -197,11 +197,20 @@ is carried into the SDK error's `context.detail`.
 | `not_owned` | `not_owned` | no |
 | `offline` | `network_required` | yes |
 | `not_authenticated` | `not_authenticated` | yes |
+| `access_expired` | `access_expired` | no |
+| `not_released` | `not_released` | no |
+| `demo_build_required` | `demo_build_required` | no |
 | `game_not_found` | `ticket_invalid` | no |
 | `cloud_unreachable` | `network_required` | yes |
 | `cloud_error` | `network_required` | yes |
 | `internal` | `internal` | no |
 | *anything else* | `ticket_invalid`, with the original string in `context.desktop_error` | no |
+
+`access_expired` (a free-period copy whose access ended), `not_released` (a
+pre-order copy before the release date) and `demo_build_required` (a demo copy
+with the full build installed) are `403`s of the cloud DRM ticket route. The
+desktop must forward them as `error` unchanged; the DRM ticket of a free-period
+copy also carries `acc: "trial"`, which the SDK reads as `is_trial()`.
 
 New `error` values are safe to introduce: an older SDK degrades to
 `ticket_invalid` and preserves the original code in its error context.

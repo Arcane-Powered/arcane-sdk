@@ -99,13 +99,26 @@ impl Fixture {
     /// `dev` is written verbatim, so a test can mint the list shape the backend
     /// actually emits as well as the bare string older builds emitted.
     fn write_ticket_claiming(&self, dev: serde_json::Value, cached: &str, expires_in: i64) {
+        self.write_ticket_with_access(dev, cached, expires_in, None);
+    }
+
+    fn write_ticket_with_access(
+        &self,
+        dev: serde_json::Value,
+        cached: &str,
+        expires_in: i64,
+        acc: Option<&str>,
+    ) {
         let now = now_unix();
-        let claims = json!({
+        let mut claims = json!({
             "sub": USER_ID, "gid": GAME_ID, "own": true,
             "iat": now - 60, "nbf": now - 60, "exp": now + expires_in,
             "jti": "ticket-1", "dev": dev, "ver": 1,
             "iss": "arcane-drm", "aud": "arcane-game-sdk",
         });
+        if let Some(acc) = acc {
+            claims["acc"] = json!(acc);
+        }
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some(KID.into());
         let key = EncodingKey::from_ec_pem(PRIVATE_KEY_PEM.as_bytes()).expect("signing key");
@@ -182,6 +195,28 @@ fn a_signed_ticket_bound_to_the_published_fingerprint_resolves_as_owned() {
 
 /// The exact production failure: the fingerprint on disk is not the one the
 /// ticket was minted for, so `dev` matches nothing this machine can present.
+#[test]
+fn a_ticket_carrying_acc_trial_reports_a_free_period_copy() {
+    let fixture = Fixture::new();
+    let expected = device_hash_of(ACCOUNT_KEY_FPR);
+    fixture.write_device(&[ACCOUNT_KEY_FPR]);
+    fixture.write_ticket_with_access(json!(expected), &expected, 3600, Some("trial"));
+
+    let client = ArcaneClient::init().expect("a trial ticket resolves offline");
+
+    assert!(client.is_trial());
+}
+
+#[test]
+fn a_purchased_copys_ticket_is_not_a_trial() {
+    let fixture = Fixture::new();
+    let expected = device_hash_of(ACCOUNT_KEY_FPR);
+    fixture.write_device(&[ACCOUNT_KEY_FPR]);
+    fixture.write_ticket(&expected, 3600);
+
+    assert!(!ArcaneClient::init().expect("owned").is_trial());
+}
+
 #[test]
 fn a_ticket_minted_for_another_fingerprint_is_a_device_mismatch() {
     let fixture = Fixture::new();

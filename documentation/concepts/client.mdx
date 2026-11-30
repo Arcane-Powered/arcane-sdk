@@ -18,6 +18,7 @@ The client does that work **once** and holds the result:
 | Signed-in account | `user_id()` | `ARCANE_USER_ID`, then the ticket file, `session.json`, or the desktop |
 | Ownership | `ownership()` / `is_owned()` | the ownership check |
 | Device fingerprint | `device_hash()` | this machine, for this account |
+| Free-period copy | `is_trial()` | the ticket's `acc: "trial"` claim; its expiry is then the end of access |
 | Ticket expiry | `ticket_expires_at()` | the ticket's `exp` claim |
 | Last check | `checked_at()` | when `init` or `refresh` last succeeded |
 | Play session | `session()` | the [session](/concepts/session) opened by `init` |
