@@ -99,18 +99,20 @@ namespace ArcanePowered
         public bool TryList(out List<ArcaneSaveSlot> slots, out ArcaneError error)
         {
             slots = null;
-            string json;
-            if (!ArcaneCall.ReadJson(ArcaneNative.arcane_sdk_saves_list_json, out json, out error))
+            ArcaneJson root;
+            if (!ArcaneCall.ReadJson(
+                    ArcaneNative.arcane_sdk_saves_list_json,
+                    ArcaneBuffer.ListBufferSize,
+                    out root,
+                    out error))
             {
                 return false;
             }
 
-            ArcaneJson root = ArcaneJson.Parse(json);
-            ArcaneJson array = root["slots"];
-            var list = new List<ArcaneSaveSlot>(array.Count);
-            for (int i = 0; i < array.Count; i++)
+            var list = new List<ArcaneSaveSlot>();
+            foreach (var node in root["slots"].Items)
             {
-                list.Add(ArcaneSaveSlot.FromJson(array[i]));
+                list.Add(ArcaneSaveSlot.FromJson(node));
             }
             slots = list;
             return true;
@@ -180,7 +182,7 @@ namespace ArcanePowered
 
             if (rc == ArcaneNative.ErrUnavailable)
             {
-                ArcaneError last = ArcaneCall.ReadLastError();
+                ArcaneError last = ArcaneError.FromLastError();
                 if (last == null)
                 {
                     data = null;
@@ -190,7 +192,20 @@ namespace ArcanePowered
                 return false;
             }
 
-            error = ArcaneCall.FromGetterCode(rc);
+            if (rc == ArcaneNative.ErrNotInitialized)
+            {
+                error = ArcaneError.NotInitialized();
+            }
+            else if (rc == ArcaneNative.ErrBufferTooSmall)
+            {
+                error = ArcaneError.InvalidResponse("The save slot payload changed size while reading.");
+            }
+            else
+            {
+                error = ArcaneError.FromLastError() ?? ArcaneError.Argument(
+                    "The Arcane SDK rejected the save slot.",
+                    "Use kebab-case, e.g. `slot-1`.");
+            }
             return false;
         }
 
@@ -273,12 +288,16 @@ namespace ArcanePowered
         public bool TryStatus(out ArcaneSaveStatus status, out ArcaneError error)
         {
             status = null;
-            string json;
-            if (!ArcaneCall.ReadJson(ArcaneNative.arcane_sdk_saves_status_json, out json, out error))
+            ArcaneJson root;
+            if (!ArcaneCall.ReadJson(
+                    ArcaneNative.arcane_sdk_saves_status_json,
+                    ArcaneBuffer.ErrorBufferSize,
+                    out root,
+                    out error))
             {
                 return false;
             }
-            status = ArcaneSaveStatus.FromJson(ArcaneJson.Parse(json));
+            status = ArcaneSaveStatus.FromJson(root);
             return true;
         }
 
