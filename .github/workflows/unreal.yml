@@ -1,0 +1,62 @@
+name: Unreal Plugin Matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      engine_versions:
+        description: "Comma-separated UE versions to compile on self-hosted Unreal runners"
+        default: "4.27,5.3,5.4,5.5"
+        required: false
+      tag:
+        description: "Optional release tag to attach precompiled plugin archives to"
+        default: ""
+        required: false
+
+jobs:
+  # Builds native Rust libraries (Win64 MSVC, macOS universal, Linux x86_64)
+  # and produces the source + native-binaries archive compatible with UE 4.27 - 5.x & Fab.
+  package-source-and-natives:
+    name: Package Unreal source + native libs
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Linux x86_64 native library & stage header
+        run: |
+          chmod +x bindings/unreal/build-plugins.sh
+          bindings/unreal/build-plugins.sh --target x86_64-unknown-linux-gnu --package-fab "$GITHUB_WORKSPACE/arcane-sdk-unreal-linux.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arcane-sdk-unreal-linux
+          path: arcane-sdk-unreal-linux.zip
+
+  # Precompiled engine-version matrix (requires self-hosted runners with UE installed
+  # and UE_ROOT_<MAJOR>_<MINOR> configured, e.g. UE_ROOT_5_4=/opt/UnrealEngine/UE_5.4).
+  build-unreal-binaries:
+    name: Precompile UE ${{ matrix.ue_version }} (${{ matrix.os }})
+    if: ${{ vars.UNREAL_SELF_HOSTED_ENABLED == 'true' }}
+    needs: package-source-and-natives
+    strategy:
+      fail-fast: false
+      matrix:
+        ue_version: ["4.27", "5.3", "5.4", "5.5"]
+        os: [windows-unreal, linux-unreal, macos-unreal]
+    runs-on: [self-hosted, "${{ matrix.os }}", "ue-${{ matrix.ue_version }}"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: RunUAT BuildPlugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          UAT="${UE_ROOT}/Engine/Build/BatchFiles/RunUAT.sh"
+          if [[ -f "${UE_ROOT}/Engine/Build/BatchFiles/RunUAT.bat" ]]; then
+            UAT="${UE_ROOT}/Engine/Build/BatchFiles/RunUAT.bat"
+          fi
+          "$UAT" BuildPlugin \
+            -Plugin="$GITHUB_WORKSPACE/bindings/unreal/ArcanePowered/ArcanePowered.uplugin" \
+            -Package="$GITHUB_WORKSPACE/out/ArcanePowered-UE${{ matrix.ue_version }}" \
+            -Rocket
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arcane-unreal-ue${{ matrix.ue_version }}-${{ matrix.os }}
+          path: out/ArcanePowered-UE${{ matrix.ue_version }}

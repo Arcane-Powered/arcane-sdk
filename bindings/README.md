@@ -7,9 +7,9 @@ GDExtension glue or `FPlatformProcess::GetDllExport` by hand.
 | Engine | Status | Where |
 |--------|--------|-------|
 | Unity  | Available | [`unity/`](./unity) — UPM package `com.arcane-powered.sdk` |
+| Unreal | Available | [`unreal/`](./unreal) — C++ & Blueprint plugin `ArcanePowered` (UE 4.27–5.x, Fab-ready) |
 | Web (HTML5) | Available | [`js/`](./js) — npm package `@arcane/sdk-web` |
 | Godot  | Planned   | — |
-| Unreal | Planned   | — |
 
 Every binding follows the same shape, so a team that ships on two engines reads
 one set of docs:

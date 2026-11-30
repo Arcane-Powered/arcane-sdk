@@ -1,0 +1,24 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.16.0",
+	"FriendlyName": "Arcane Powered SDK",
+	"Description": "Native C++ and Blueprint integration for Arcane Powered: ownership verification, playtime & FPS telemetry, achievements, cloud saves, friends, P2P lobbies and coop networking.",
+	"Category": "Online Platform",
+	"CreatedBy": "Arcane Powered",
+	"CreatedByURL": "https://www.arcane-powered.com",
+	"DocsURL": "https://docs.arcane-powered.com/sdk/engines/unreal",
+	"MarketplaceURL": "",
+	"SupportURL": "https://github.com/Arcane-Powered/arcane-sdk/issues",
+	"CanContainContent": true,
+	"IsBetaVersion": false,
+	"IsExperimentalVersion": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "ArcanePowered",
+			"Type": "Runtime",
+			"LoadingPhase": "PreDefault"
+		}
+	]
+}

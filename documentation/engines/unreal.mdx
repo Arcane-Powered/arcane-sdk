@@ -1,0 +1,51 @@
+---
+title: Unreal Engine
+description: C++ and Blueprint integration for Unreal Engine 4.27 through 5.x on Windows, macOS, and Linux.
+---
+
+# Unreal Engine
+
+The `ArcanePowered` plugin wraps the Arcane SDK C ABI (`include/arcane_sdk.h`) behind a `UGameInstanceSubsystem` and non-blocking Blueprint async nodes. Because it loads `arcane_sdk.dll` / `libarcane_sdk.dylib` / `libarcane_sdk.so` dynamically via `FPlatformProcess::GetDllHandle`, the same C++ source builds cleanly across **UE 4.27 through UE 5.x** on **Win64**, **macOS (universal)**, and **Linux x86_64 (Steam Deck)**.
+
+## Installation
+
+1. Grab `arcane-sdk-unreal-plugin.zip` from the [GitHub Releases](https://github.com/Arcane-Powered/arcane-sdk/releases) (or install from **Fab** once published).
+2. Drop `ArcanePowered/` into `<YourProject>/Plugins/ArcanePowered/`.
+3. Enable **Arcane Powered SDK** in **Edit → Plugins** and rebuild.
+4. In C++, add `"ArcanePowered"` to `PublicDependencyModuleNames` in your `*.Build.cs`.
+
+## C++ quick start
+
+```cpp
+#include "ArcaneSubsystem.h"
+
+void UMyGameInstance::StartArcane()
+{
+    if (UArcaneSubsystem* Arcane = GetSubsystem<UArcaneSubsystem>())
+    {
+        FArcaneError Err;
+        Arcane->UnlockAchievement(TEXT("first-blood"), Err);
+        Arcane->WriteSaveString(TEXT("slot-1"), TEXT("{\"chapter\":2}"), Err);
+        Arcane->FlushSaves(Err);
+    }
+}
+```
+
+## Blueprints
+
+Every blocking loopback operation has a non-blocking `UBlueprintAsyncActionBase` node under the **Arcane** category so your game thread never stalls:
+
+- **Achievements**: `Unlock Achievement Async`, `List Achievements Async`
+- **Cloud Saves**: `Write Save String Async`, `Read Save String Async`, `List Saves Async` (32 MiB max / slot, 8 slots max)
+- **Friends**: `List Friends Async`
+- **P2P Lobbies**: `Create Lobby Async`, `Join Lobby By Code Async`, plus `OnLobbyEvent` and `OnNetMessage` multicast delegates on `UArcaneSubsystem`.
+
+## Sample project
+
+Open `bindings/unreal/Samples/ArcaneSample/ArcaneSample.uproject` (UE 4.27 or any UE 5.x). Press **Play** and open the console (`~`) to test:
+
+- `ArcaneStatus` — shows ownership, `UserId`, `GameId`, and launch join code
+- `ArcaneUnlock first-blood` — unlocks an achievement
+- `ArcaneSave slot-1 hello` / `ArcaneLoad slot-1` / `ArcaneListSaves` / `ArcaneFlushSaves` — tests cloud saves
+- `ArcaneFriends` — lists friends and presence
+- `ArcaneCreateLobby 4` / `ArcaneJoinLobby <CODE>` — hosts or joins a P2P lobby
