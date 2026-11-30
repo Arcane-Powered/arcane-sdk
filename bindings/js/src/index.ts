@@ -450,6 +450,24 @@ class Saves {
 		const reply = (await this.transport.call("saves.delete", { slot })) as { deleted?: boolean };
 		return reply?.deleted ?? false;
 	}
+
+	async status(): Promise<{ status: "synced" | "syncing" | "conflict" | "offline" | "quota"; cloud_enabled: boolean; message: string | null }> {
+		if (!this.transport) return { status: "offline", cloud_enabled: false, message: null };
+		return (await this.transport.call("saves.status")) as {
+			status: "synced" | "syncing" | "conflict" | "offline" | "quota";
+			cloud_enabled: boolean;
+			message: string | null;
+		};
+	}
+
+	async flush(): Promise<{ queued: boolean; status: string; cloud_enabled: boolean }> {
+		if (!this.transport) return { queued: false, status: "offline", cloud_enabled: false };
+		return (await this.transport.call("saves.flush")) as {
+			queued: boolean;
+			status: string;
+			cloud_enabled: boolean;
+		};
+	}
 }
 
 export default Arcane;

@@ -296,6 +296,101 @@ pub(crate) fn post_json<T: DeserializeOwned>(
     call_json(request, body, url)
 }
 
+pub(crate) fn get_bytes(path: &str, read_timeout: Duration) -> Result<Vec<u8>, DesktopCall> {
+    use std::io::Read;
+    let url = format!("{}{path}", base_url());
+    let request = authorize(http_agent(read_timeout).get(&url));
+    let response = match request.call() {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
+            let error = serde_json::from_str::<SdkErrorBody>(&body).ok();
+            return Err(DesktopCall {
+                url,
+                failure: CallFailure::Status { code, body, error },
+            });
+        }
+        Err(ureq::Error::Transport(e)) => {
+            return Err(DesktopCall {
+                url,
+                failure: CallFailure::Transport(e.to_string()),
+            });
+        }
+    };
+    let status = response.status();
+    if !(200..300).contains(&status) {
+        let body = response.into_string().unwrap_or_default();
+        let error = serde_json::from_str::<SdkErrorBody>(&body).ok();
+        return Err(DesktopCall {
+            url,
+            failure: CallFailure::Status {
+                code: status,
+                body,
+                error,
+            },
+        });
+    }
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .read_to_end(&mut bytes)
+        .map_err(|e| DesktopCall {
+            url,
+            failure: CallFailure::Transport(e.to_string()),
+        })?;
+    Ok(bytes)
+}
+
+pub(crate) fn put_bytes_json<T: DeserializeOwned>(
+    path: &str,
+    bytes: &[u8],
+    read_timeout: Duration,
+) -> Result<T, DesktopCall> {
+    let url = format!("{}{path}", base_url());
+    let request = authorize(
+        http_agent(read_timeout)
+            .put(&url)
+            .set("Content-Type", "application/octet-stream"),
+    );
+    let response = match request.send_bytes(bytes) {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
+            let error = serde_json::from_str::<SdkErrorBody>(&body).ok();
+            return Err(DesktopCall {
+                url,
+                failure: CallFailure::Status { code, body, error },
+            });
+        }
+        Err(ureq::Error::Transport(e)) => {
+            return Err(DesktopCall {
+                url,
+                failure: CallFailure::Transport(e.to_string()),
+            });
+        }
+    };
+    let status = response.status();
+    let body = response.into_string().unwrap_or_default();
+    if !(200..300).contains(&status) {
+        let error = serde_json::from_str::<SdkErrorBody>(&body).ok();
+        return Err(DesktopCall {
+            url,
+            failure: CallFailure::Status {
+                code: status,
+                body,
+                error,
+            },
+        });
+    }
+    serde_json::from_str::<T>(&body).map_err(|e| DesktopCall {
+        url,
+        failure: CallFailure::Decode {
+            detail: e.to_string(),
+            body,
+        },
+    })
+}
+
 /// Probe whether the Arcane desktop SDK server is listening.
 pub(crate) fn probe_health() -> Result<HealthResponse, SdkError> {
     get_json::<HealthResponse>(HEALTH_PATH, DEFAULT_READ_TIMEOUT).map_err(health_error)
@@ -511,6 +606,34 @@ fn map_known_desktop_error(body: &SdkErrorBody) -> Option<SdkError> {
         "cloud_unreachable" | "cloud_error" => {
             SdkError::network_required("The Arcane backend could not be reached.")
                 .with_hint("Retry in a moment; if it persists, check the Arcane status page.")
+                .with_context("detail", detail)
+        }
+        "slot_invalid" | "invalid_slot" => {
+            SdkError::slot_invalid("The save slot name is not valid.")
+                .with_hint("Use lowercase letters, digits and single dashes, 64 characters at most.")
+                .with_context("detail", detail)
+        }
+        "slot_too_large" | "save_too_large" => {
+            SdkError::slot_too_large("The save payload exceeds the maximum size for one slot.")
+                .with_hint("Keep each save slot at or below 32 MiB.")
+                .with_context("detail", detail)
+        }
+        "too_many_slots" => {
+            SdkError::too_many_slots("This game has reached its maximum number of save slots.")
+                .with_hint("Overwrite or delete an existing slot (8 slots max).")
+                .with_context("detail", detail)
+        }
+        "conflict" => SdkError::conflict("Local and cloud saves differ and need resolution.")
+            .with_hint("Resolve the conflict in the Arcane Powered desktop app.")
+            .with_context("detail", detail),
+        "quota" | "device_limit_exceeded" | "storage_quota_exceeded" => {
+            SdkError::quota("Cloud save quota or device limit was exceeded.")
+                .with_hint("Manage synced devices or storage in the Arcane Powered desktop app.")
+                .with_context("detail", detail)
+        }
+        "storage_unavailable" | "storage_error" => {
+            SdkError::internal("The Arcane desktop app could not access local save storage.")
+                .with_hint("Check disk space and folder permissions, then retry.")
                 .with_context("detail", detail)
         }
         "internal" => SdkError::internal("The Arcane desktop app hit an internal error.")

@@ -77,6 +77,18 @@ pub enum ErrorCode {
     AmbiguousSession,
     /// A client accessor was used before a successful init (C ABI only).
     NotInitialized,
+    /// Save slot name is empty, oversized, or not strict kebab-case.
+    SlotInvalid,
+    /// Save slot payload exceeds the maximum allowed size (32 MiB).
+    SlotTooLarge,
+    /// The game has reached the maximum number of save slots (8).
+    TooManySlots,
+    /// Cloud saves are currently offline or disabled; local slots still work.
+    Offline,
+    /// Local and cloud saves diverged and need resolution in the launcher.
+    Conflict,
+    /// Cloud save storage quota or device limit was exceeded.
+    Quota,
     /// Filesystem / path failure.
     Internal,
 }
@@ -114,6 +126,12 @@ impl ErrorCode {
             Self::InvalidArgument => "invalid_argument",
             Self::AmbiguousSession => "ambiguous_session",
             Self::NotInitialized => "not_initialized",
+            Self::SlotInvalid => "slot_invalid",
+            Self::SlotTooLarge => "slot_too_large",
+            Self::TooManySlots => "too_many_slots",
+            Self::Offline => "offline",
+            Self::Conflict => "conflict",
+            Self::Quota => "quota",
             Self::Internal => "internal",
         }
     }
@@ -372,6 +390,30 @@ impl SdkError {
 
     pub(crate) fn not_initialized(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::NotInitialized, message)
+    }
+
+    pub(crate) fn slot_invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::SlotInvalid, message)
+    }
+
+    pub(crate) fn slot_too_large(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::SlotTooLarge, message)
+    }
+
+    pub(crate) fn too_many_slots(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::TooManySlots, message)
+    }
+
+    pub(crate) fn offline(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Offline, message)
+    }
+
+    pub(crate) fn conflict(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Conflict, message)
+    }
+
+    pub(crate) fn quota(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Quota, message)
     }
 
     pub(crate) fn internal(message: impl Into<String>) -> Self {

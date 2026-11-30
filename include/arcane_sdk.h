@@ -28,6 +28,15 @@
 // Most lobbies one [`P2p::search`] returns.
 #define MAX_LOBBY_SEARCH_RESULTS 50
 
+// Maximum length of a save slot name, in bytes.
+#define MAX_SAVE_SLOT_LEN 64
+
+// Maximum payload size of a single save slot (32 MiB).
+#define MAX_SAVE_SLOT_BYTES ((32 * 1024) * 1024)
+
+// Maximum number of save slots per game.
+#define MAX_SAVE_SLOTS 8
+
 // Action return codes.
 #define ARCANE_OK 0
 
@@ -476,6 +485,87 @@ int arcane_sdk_ownership(void);
 //
 // `err_buf` must be null or point to at least `err_len` writable bytes.
 int arcane_sdk_refresh(char *err_buf, size_t err_len);
+
+// Delete a save slot.
+//
+// One synchronous loopback call — never from the render loop. Returns `0` on
+// success (even if the slot did not exist), `1` on a bad argument, `2` on an
+// SDK error written into `err_buf` and `arcane_sdk_last_error_json`.
+//
+// # Safety
+//
+// `slot` must be a valid NUL-terminated C string. `err_buf` must be null or
+// point to at least `err_len` writable bytes.
+int arcane_sdk_saves_delete(const char *slot, char *err_buf, size_t err_len);
+
+// Trigger an immediate cloud sync check for this game's saves.
+//
+// One synchronous loopback call — never from the render loop. Returns `0` on
+// success, `2` on an SDK error written into `err_buf` and
+// `arcane_sdk_last_error_json`.
+//
+// # Safety
+//
+// `err_buf` must be null or point to at least `err_len` writable bytes.
+int arcane_sdk_saves_flush(char *err_buf, size_t err_len);
+
+// List all save slots for this game as JSON into `buf`:
+// `{"slots":[{"slot":"slot-1","size_bytes":128,"updated_at":"..."}]}`.
+//
+// One synchronous loopback call — never from the render loop. Returns bytes
+// written (>= 0), or `-1` not initialised, `-2` bad buffer, `-3` buffer too
+// small, `-4` SDK error (readable with `arcane_sdk_last_error_json`).
+//
+// # Safety
+//
+// `buf` must be null or point to at least `len` writable bytes.
+int arcane_sdk_saves_list_json(char *buf, size_t len);
+
+// Read the raw bytes of a save slot into `buf`.
+//
+// One synchronous loopback call — never from the render loop.
+// Returns the byte count written (>= 0) on success, or:
+// - `-1` when not initialised;
+// - `-2` when `slot` is null or invalid UTF-8;
+// - `-3` when `buf` is too small (`*out_size`, if non-null, receives the
+//   required byte length so the caller can allocate and retry);
+// - `-4` when the slot does not exist (with `arcane_sdk_last_error_json` empty)
+//   or an SDK error occurred (readable with `arcane_sdk_last_error_json`).
+//
+// # Safety
+//
+// `slot` must be a valid NUL-terminated C string. `buf` must be null or point
+// to at least `len` writable bytes. `out_size` must be null or writable.
+int arcane_sdk_saves_read(const char *slot, uint8_t *buf, size_t len, size_t *out_size);
+
+// Write the cloud-save sync status as JSON into `buf`:
+// `{"status":"synced","cloud_enabled":true,"message":null}`.
+//
+// `status` is one of `synced`, `syncing`, `conflict`, `offline`, `quota`.
+// Returns bytes written (>= 0), or `-1` / `-2` / `-3` / `-4`.
+//
+// # Safety
+//
+// `buf` must be null or point to at least `len` writable bytes.
+int arcane_sdk_saves_status_json(char *buf, size_t len);
+
+// Atomically write `data_len` bytes to a save slot (32 MiB max, 8 slots max).
+//
+// One synchronous loopback call — never from the render loop. Returns `0` on
+// success, `1` on a bad argument, `2` on an SDK error written into `err_buf`
+// and `arcane_sdk_last_error_json`.
+//
+// # Safety
+//
+// `slot` must be a valid NUL-terminated C string. `data` must point to at
+// least `data_len` readable bytes (or be null when `data_len == 0`). `err_buf`
+// must be null or point to at least `err_len` writable bytes.
+
+int arcane_sdk_saves_write(const char *slot,
+                           const uint8_t *data,
+                           size_t data_len,
+                           char *err_buf,
+                           size_t err_len);
 
 // Write the play session state as JSON into `buf`:
 // `{"session_id","tracking","played_seconds","fps_sampling","samples_taken","last_fps_avg"}`.

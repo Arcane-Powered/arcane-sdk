@@ -154,6 +154,13 @@ int  arcane_sdk_game_id(char *buf, size_t len);
 int  arcane_sdk_device_hash(char *buf, size_t len);
 int  arcane_sdk_session_json(char *buf, size_t len);
 int  arcane_sdk_achievements_json(char *buf, size_t len);
+int  arcane_sdk_saves_list_json(char *buf, size_t len);
+int  arcane_sdk_saves_read(const char *slot, uint8_t *buf, size_t len, size_t *out_size);
+int  arcane_sdk_saves_write(const char *slot, const uint8_t *data, size_t data_len,
+                            char *err_buf, size_t err_len);
+int  arcane_sdk_saves_delete(const char *slot, char *err_buf, size_t err_len);
+int  arcane_sdk_saves_status_json(char *buf, size_t len);
+int  arcane_sdk_saves_flush(char *err_buf, size_t err_len);
 int  arcane_sdk_friends_json(char *buf, size_t len);
 int  arcane_sdk_last_error_json(char *buf, size_t len);
 

@@ -119,6 +119,17 @@ client.achievements().unlock("first-blood")?;
 
 Borrows an `Achievements<'_>` accessor. It holds no state, so there is nothing to keep around. See [Achievements](/concepts/achievements).
 
+### `saves`
+
+```rust
+client.saves().write("slot-1", b"save-bytes")?;
+let bytes = client.saves().read("slot-1")?;
+client.saves().flush()?;
+# Ok::<(), arcane_sdk::SdkError>(())
+```
+
+Borrows a `Saves<'_>` accessor for slot-based cloud saves (`list`, `read`, `write`, `delete`, `status`, `flush`; 32 MiB max per slot, 8 slots max). See [Cloud Saves](/concepts/saves).
+
 ### `friends`
 
 ```rust

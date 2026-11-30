@@ -305,6 +305,15 @@ impl ArcaneClient {
         Achievements::new(&self.game_id, &self.achievements)
     }
 
+    /// Cloud-synced save slots managed by the Arcane Powered desktop app.
+    ///
+    /// Every call is synchronous on the calling thread; run reads and writes
+    /// off the render thread. Slots are strict kebab-case (64 chars max), at
+    /// most 32 MiB per slot and 8 slots per game.
+    pub fn saves(&self) -> crate::saves::Saves<'_> {
+        crate::saves::Saves::new(&self.game_id)
+    }
+
     /// This player's friends on Arcane, with `online` and `in_game` for this
     /// title.
     ///

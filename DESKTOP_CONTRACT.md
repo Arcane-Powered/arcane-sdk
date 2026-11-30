@@ -786,3 +786,29 @@ between the host page and Rust. The first write adopts the folder as the confirm
 of the game's `arcane:` subject (unless that subject is already confirmed on another folder),
 and closing the window after a write backs it up, so the
 slots follow the player like any Arcane game's saves.
+
+---
+
+## 15. Native SDK cloud saves
+
+Installed games read and write slot-based saves through the loopback server,
+authenticated with `Authorization: Bearer <ARCANE_SDK_TOKEN>`:
+
+| Method & path | Body | Response |
+|---|---|---|
+| `GET /v1/games/{game_id}/saves` | — | `200` `{ "slots": [{ "slot", "size_bytes", "updated_at" }] }` |
+| `GET /v1/games/{game_id}/saves/{slot}` | — | `200` `application/octet-stream` raw bytes, or `404` `slot_not_found` |
+| `PUT /v1/games/{game_id}/saves/{slot}` | raw bytes (`application/octet-stream`) | `200` `{ "slot", "size_bytes", "updated_at" }` |
+| `DELETE /v1/games/{game_id}/saves/{slot}` | — | `200` `{ "slot", "deleted": bool }` |
+| `GET /v1/games/{game_id}/saves/status` | — | `200` `{ "status": "synced" \| "syncing" \| "conflict" \| "offline" \| "quota", "cloud_enabled": bool, "message": string \| null }` |
+| `POST /v1/games/{game_id}/saves/flush` | `{}` (`application/json`) | `200` `{ "queued": bool, "status": ..., "cloud_enabled": bool }` |
+
+Rules:
+- **Folder**: `<data_dir>/Arcane Powered/game-saves/<user_id>/<game_id>/`.
+- **Slot names**: strict kebab-case (`^[a-z0-9]+(?:-[a-z0-9]+)*$`), 64 chars max (`status` and `flush` reserved).
+- **Limits**: 32 MiB max per slot (`slot_too_large`), 8 slots max (`too_many_slots`).
+- **Atomic writes**: written to a staging file in the parent directory, synced, then renamed into place.
+- **Adoption**: the first write adopts the SDK folder as the confirmed save folder for the game's `arcane:` subject (taking priority over any previously detected folder, while leaving the previous folder untouched on disk).
+- **Pre-launch pull**: before launching any synced game, the desktop checks the cloud head. If the cloud is newer and local files are unchanged, it silently restores; if both sides diverged, it prompts the player (*Keep this PC's save & launch* vs *Use cloud save & launch*; closing cancels launch); if offline, it launches immediately with local saves.
+- **Session end**: ending the play session (`POST /v1/games/{game_id}/session/end`) or exiting the game process triggers `spawn_check` when the `cloud-saves` flag is enabled.
+

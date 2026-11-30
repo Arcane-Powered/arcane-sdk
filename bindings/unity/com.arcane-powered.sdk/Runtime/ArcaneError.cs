@@ -123,6 +123,24 @@ namespace ArcanePowered
 
         /// <summary>The Arcane desktop app has no play session open for this game.</summary>
         NoOpenSession,
+
+        /// <summary>Save slot name is empty, oversized, or not strict kebab-case.</summary>
+        SlotInvalid,
+
+        /// <summary>Save payload exceeds the maximum size per slot (32 MiB).</summary>
+        SlotTooLarge,
+
+        /// <summary>The game has reached the maximum number of save slots (8).</summary>
+        TooManySlots,
+
+        /// <summary>Cloud saves are offline or disabled; local slots still work.</summary>
+        Offline,
+
+        /// <summary>Local and cloud saves differ and need resolution in the launcher.</summary>
+        Conflict,
+
+        /// <summary>Cloud save storage quota or device limit was exceeded.</summary>
+        Quota,
     }
 
     /// <summary>
@@ -385,6 +403,12 @@ namespace ArcanePowered
                 case "already_friends": return ArcaneErrorCode.AlreadyFriends;
                 case "not_in_lobby": return ArcaneErrorCode.NotInLobby;
                 case "no_open_session": return ArcaneErrorCode.NoOpenSession;
+                case "slot_invalid": return ArcaneErrorCode.SlotInvalid;
+                case "slot_too_large": return ArcaneErrorCode.SlotTooLarge;
+                case "too_many_slots": return ArcaneErrorCode.TooManySlots;
+                case "offline": return ArcaneErrorCode.Offline;
+                case "conflict": return ArcaneErrorCode.Conflict;
+                case "quota": return ArcaneErrorCode.Quota;
                 default: return ArcaneErrorCode.Unknown;
             }
         }
