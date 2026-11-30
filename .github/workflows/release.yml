@@ -227,3 +227,36 @@ jobs:
           set -euo pipefail
           (cd out && zip -r ../arcane-sdk-unity-plugins.zip Assets)
           gh release upload "$TAG" arcane-sdk-unity-plugins.zip --clobber --repo "${{ github.repository }}"
+
+  unreal-plugin:
+    name: Attach Unreal Engine plugin (source + Win64/Mac/Linux natives) to the release
+    needs: [release, unity-natives]
+    if: needs.release.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+
+      - name: Download native libraries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: unity-*
+          path: native-out
+          merge-multiple: true
+
+      - name: Stage natives & zip Unreal plugin
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tp="bindings/unreal/ArcanePowered/Source/ThirdParty/ArcaneSDK"
+          mkdir -p "$tp/Include" "$tp/Binaries/Win64" "$tp/Binaries/Mac" "$tp/Binaries/Linux"
+          cp include/arcane_sdk.h "$tp/Include/arcane_sdk.h"
+          cp native-out/Assets/Plugins/Arcane/Windows/x86_64/arcane_sdk.dll "$tp/Binaries/Win64/"
+          cp native-out/Assets/Plugins/Arcane/macOS/libarcane_sdk.dylib "$tp/Binaries/Mac/"
+          cp native-out/Assets/Plugins/Arcane/Linux/x86_64/libarcane_sdk.so "$tp/Binaries/Linux/"
+          (cd bindings/unreal && zip -r "$GITHUB_WORKSPACE/arcane-sdk-unreal-plugin.zip" ArcanePowered)
+          gh release upload "$TAG" arcane-sdk-unreal-plugin.zip --clobber --repo "${{ github.repository }}"
