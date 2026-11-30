@@ -1,6 +1,6 @@
 # arcane-sdk
 
-Native SDK for integrating Arcane Powered — ownership, achievements, cloud saves, friends. Rust core, multi-engine bindings.
+Native SDK for integrating Arcane Powered — ownership, achievements, friends, lobbies. Rust core, multi-engine bindings.
 
 More info here: https://www.arcane-powered.com
 
