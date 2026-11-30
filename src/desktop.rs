@@ -401,7 +401,7 @@ fn map_known_desktop_error(body: &SdkErrorBody) -> Option<SdkError> {
                 .with_context("detail", detail)
         }
         "invalid_key" => SdkError::invalid_argument("Arcane rejected the achievement key.")
-            .with_hint("Achievement keys are lowercase, exactly as defined in the Arcane portal.")
+            .with_hint("Achievement keys are kebab-case, exactly as defined in the Arcane portal.")
             .with_context("detail", detail),
         "unknown_achievement" => {
             SdkError::unknown_achievement("Arcane does not know this achievement for this title.")
@@ -618,7 +618,7 @@ mod tests {
     fn maps_invalid_key() {
         let err = map_desktop_error(&body("invalid_key", "keys are lowercase"));
         assert_eq!(err.code(), "invalid_argument");
-        assert!(err.hint().unwrap().contains("lowercase"));
+        assert!(err.hint().unwrap().contains("kebab-case"));
         assert!(!err.is_retryable());
     }
 

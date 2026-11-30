@@ -68,11 +68,8 @@ pub struct Unlock {
 /// Reject a malformed achievement key before any network call, so a typo
 /// surfaces as `invalid_argument` instead of a `unknown_achievement` round trip.
 ///
-/// Keys are lowercase, as the Arcane portal and the backend define them, which
-/// is also what makes them safe to interpolate straight into the loopback URL.
-/// `.` is allowed inside a key but a key made only of dots is not: it would be a
-/// relative path segment, which an HTTP client normalises away into a different
-/// route.
+/// Keys are kebab-case, exactly what the desktop and the backend accept:
+/// groups of `a`-`z` and digits joined by single hyphens.
 pub(crate) fn validate_key(key: &str) -> Result<(), SdkError> {
     if key.is_empty() {
         return Err(SdkError::invalid_argument("The achievement key is empty.")
@@ -88,25 +85,29 @@ pub(crate) fn validate_key(key: &str) -> Result<(), SdkError> {
                 .with_context("max_length", MAX_ACHIEVEMENT_KEY_LEN),
         );
     }
-    if let Some((index, bad)) = key.char_indices().find(|(_, c)| {
-        !(c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.'))
-    }) {
+    if let Some((index, bad)) = key
+        .char_indices()
+        .find(|(_, c)| !(c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-'))
+    {
         return Err(SdkError::invalid_argument(
             "The achievement key contains a character that is not allowed.",
         )
         .with_hint(
-            "Achievement keys are lowercase, exactly as defined in the Arcane portal: \
-             `a`–`z`, digits, and `_`, `-`, `.`. Check for capitals, stray whitespace \
-             or quotes around the value.",
+            "Achievement keys are kebab-case, exactly as defined in the Arcane portal: \
+             `a`–`z` and digits, with single `-` between groups (`first-blood`). Check \
+             for capitals, underscores, dots, stray whitespace or quotes around the value.",
         )
         .with_context("index", index)
         .with_context("character", format!("{bad:?}")));
     }
-    if key.bytes().all(|byte| byte == b'.') {
+    if key.split('-').any(str::is_empty) {
         return Err(SdkError::invalid_argument(
-            "The achievement key is only dots, which is a relative path segment.",
+            "The achievement key has a leading, trailing or doubled hyphen.",
         )
-        .with_hint("Pass the achievement key from the Arcane portal, not `.` or `..`.")
+        .with_hint(
+            "Achievement keys are groups of `a`–`z` and digits joined by single hyphens, \
+             like `first-blood`.",
+        )
         .with_context("key", key));
     }
     Ok(())
@@ -449,7 +450,7 @@ mod tests {
 
     #[test]
     fn accepts_portal_shaped_keys() {
-        for key in ["first_blood", "boss.01", "level-3", "a", "0"] {
+        for key in ["first-blood", "boss-01", "level-3", "a", "0"] {
             assert!(validate_key(key).is_ok(), "rejected {key}");
         }
     }
@@ -482,11 +483,17 @@ mod tests {
             "first\n",
             " first",
             "prémier",
-            "First_Blood",
-            "FIRST_BLOOD",
+            "First-Blood",
+            "FIRST-BLOOD",
+            "first_blood",
+            "boss.01",
             ".",
             "..",
             "...",
+            "-",
+            "-first",
+            "first-",
+            "first--blood",
         ] {
             let err = validate_key(key).unwrap_err();
             assert_eq!(err.code(), "invalid_argument", "accepted {key:?}");
@@ -495,7 +502,7 @@ mod tests {
 
     #[test]
     fn reports_where_the_capital_is() {
-        let err = validate_key("first_Blood").unwrap_err();
+        let err = validate_key("first-Blood").unwrap_err();
         let context: Vec<_> = err
             .context()
             .iter()
@@ -503,7 +510,7 @@ mod tests {
             .collect();
         assert!(context.contains(&("index", "6")));
         assert!(context.contains(&("character", "'B'")));
-        assert!(err.hint().expect("hint").contains("lowercase"));
+        assert!(err.hint().expect("hint").contains("kebab-case"));
     }
 
     #[test]
@@ -521,31 +528,31 @@ mod tests {
     #[test]
     fn an_empty_cache_answers_nothing() {
         let cache = AchievementCache::new();
-        assert_eq!(cache.is_unlocked("first_blood"), None);
+        assert_eq!(cache.is_unlocked("first-blood"), None);
     }
 
     #[test]
     fn a_stored_list_answers_locked_and_unlocked() {
         let cache = AchievementCache::new();
         cache.store(&[
-            achievement("first_blood", Some(1_786_480_000)),
-            achievement("boss.01", None),
+            achievement("first-blood", Some(1_786_480_000)),
+            achievement("boss-01", None),
         ]);
 
-        assert_eq!(cache.is_unlocked("first_blood"), Some(true));
-        assert_eq!(cache.is_unlocked("boss.01"), Some(false));
+        assert_eq!(cache.is_unlocked("first-blood"), Some(true));
+        assert_eq!(cache.is_unlocked("boss-01"), Some(false));
         assert_eq!(cache.is_unlocked("never_defined"), None);
     }
 
     #[test]
     fn an_unlock_updates_a_loaded_cache_and_keeps_the_first_timestamp() {
         let cache = AchievementCache::new();
-        cache.store(&[achievement("boss.01", None)]);
+        cache.store(&[achievement("boss-01", None)]);
 
-        cache.record("boss.01", 1_786_480_000);
-        assert_eq!(cache.is_unlocked("boss.01"), Some(true));
+        cache.record("boss-01", 1_786_480_000);
+        assert_eq!(cache.is_unlocked("boss-01"), Some(true));
 
-        cache.record("boss.01", 1_786_490_000);
+        cache.record("boss-01", 1_786_490_000);
         let stored = cache.entries.read().unwrap();
         assert_eq!(stored.as_ref().unwrap()[0].unlocked_at, Some(1_786_480_000));
     }
@@ -553,7 +560,7 @@ mod tests {
     #[test]
     fn an_unlock_of_a_key_the_list_did_not_carry_is_still_recorded() {
         let cache = AchievementCache::new();
-        cache.store(&[achievement("boss.01", None)]);
+        cache.store(&[achievement("boss-01", None)]);
 
         cache.record("secret", 1_786_480_000);
 
@@ -563,8 +570,8 @@ mod tests {
     #[test]
     fn an_unlock_before_any_list_leaves_the_cache_empty() {
         let cache = AchievementCache::new();
-        cache.record("first_blood", 1_786_480_000);
-        assert_eq!(cache.is_unlocked("first_blood"), None);
+        cache.record("first-blood", 1_786_480_000);
+        assert_eq!(cache.is_unlocked("first-blood"), None);
     }
 
     #[test]
@@ -612,14 +619,14 @@ mod tests {
     #[test]
     fn the_wire_shape_maps_onto_the_public_struct() {
         let wire: WireAchievement = serde_json::from_str(
-            r#"{"key":"first_blood","title":"First blood","description":"Win a duel.",
+            r#"{"key":"first-blood","title":"First blood","description":"Win a duel.",
                 "icon_url":"https://cdn/first.png","hidden":false,
                 "unlocked_at":"2026-05-01T12:34:56Z"}"#,
         )
         .expect("wire achievement");
         let parsed = Achievement::from(wire);
 
-        assert_eq!(parsed.key, "first_blood");
+        assert_eq!(parsed.key, "first-blood");
         assert_eq!(parsed.icon_url.as_deref(), Some("https://cdn/first.png"));
         assert_eq!(parsed.unlocked_at, Some(1_777_638_896));
     }
@@ -627,7 +634,7 @@ mod tests {
     #[test]
     fn a_locked_achievement_has_no_timestamp() {
         let wire: WireAchievement =
-            serde_json::from_str(r#"{"key":"boss.01","unlocked_at":null}"#).expect("wire");
+            serde_json::from_str(r#"{"key":"boss-01","unlocked_at":null}"#).expect("wire");
         let parsed = Achievement::from(wire);
 
         assert_eq!(parsed.unlocked_at, None);
@@ -637,10 +644,10 @@ mod tests {
 
     #[test]
     fn the_json_rendering_carries_every_field() {
-        let rendered = to_json(&[achievement("first_blood", Some(1_786_480_000))]);
+        let rendered = to_json(&[achievement("first-blood", Some(1_786_480_000))]);
         let parsed: serde_json::Value = serde_json::from_str(&rendered).expect("json");
 
-        assert_eq!(parsed["achievements"][0]["key"], "first_blood");
+        assert_eq!(parsed["achievements"][0]["key"], "first-blood");
         assert_eq!(parsed["achievements"][0]["title"], "First blood");
         assert_eq!(parsed["achievements"][0]["unlocked_at"], 1_786_480_000);
         assert_eq!(
@@ -652,11 +659,11 @@ mod tests {
 
     #[test]
     fn the_json_rendering_keeps_the_documented_field_order() {
-        let rendered = to_json(&[achievement("first_blood", Some(1_786_480_000))]);
+        let rendered = to_json(&[achievement("first-blood", Some(1_786_480_000))]);
 
         assert_eq!(
             rendered,
-            r#"{"achievements":[{"key":"first_blood","title":"First blood","description":"Win a duel.","icon_url":null,"hidden":false,"unlocked_at":1786480000}]}"#,
+            r#"{"achievements":[{"key":"first-blood","title":"First blood","description":"Win a duel.","icon_url":null,"hidden":false,"unlocked_at":1786480000}]}"#,
             "field order drifted from the header and the docs"
         );
     }

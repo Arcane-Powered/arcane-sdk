@@ -112,7 +112,7 @@ A copy of the session state, read from memory. Never fails.
 ### `achievements`
 
 ```rust
-client.achievements().unlock("first_blood")?;
+client.achievements().unlock("first-blood")?;
 # Ok::<(), arcane_sdk::SdkError>(())
 ```
 
@@ -168,17 +168,17 @@ Every achievement the title defines, with this player's state, and it fills the 
 Idempotent: unlocking twice succeeds and answers `already_unlocked`, so a game can call it every time its condition holds. A `queued` answer (desktop app offline) is also a success. The cache is updated either way.
 
 ```rust
-let unlock = client.achievements().unlock("first_blood")?;
+let unlock = client.achievements().unlock("first-blood")?;
 if unlock.queued { /* stored locally, synchronised later */ }
 # Ok::<(), arcane_sdk::SdkError>(())
 ```
 
-**Errors:** `invalid_argument` when the key is empty, over `MAX_ACHIEVEMENT_KEY_LEN` bytes, made only of dots, or outside `a–z 0–9 _ - .` — keys are lowercase — raised before any network call, and also when Arcane rejects the key; `unknown_achievement`; plus the codes of `list`.
+**Errors:** `invalid_argument` when the key is empty, over `MAX_ACHIEVEMENT_KEY_LEN` bytes, made only of dots, or not kebab-case (`a–z 0–9` groups joined by single `-`) raised before any network call, and also when Arcane rejects the key; `unknown_achievement`; plus the codes of `list`.
 
 ### `is_unlocked`
 
 ```rust
-client.achievements().is_unlocked("first_blood");   // Some(true) | Some(false) | None
+client.achievements().is_unlocked("first-blood");   // Some(true) | Some(false) | None
 ```
 
 Reads the cache `list` filled. `None` means the SDK has nothing to answer with: `list` has never succeeded, or the key was not among the achievements it returned. Never fails, no I/O.

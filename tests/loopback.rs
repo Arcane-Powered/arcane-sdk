@@ -654,10 +654,10 @@ fn await_active(client: &ArcaneClient) -> arcane_sdk::SessionSnapshot {
 const ACHIEVEMENTS: Reply = Reply {
     status: "200 OK",
     body: r#"{"achievements":[
-        {"key":"first_blood","title":"First blood","description":"Win a duel.",
+        {"key":"first-blood","title":"First blood","description":"Win a duel.",
          "icon_url":"https://cdn.arcane/first.png","hidden":false,
          "unlocked_at":"2026-05-01T12:34:56Z"},
-        {"key":"boss.01","title":"The gatekeeper","description":"Beat the first boss.",
+        {"key":"boss-01","title":"The gatekeeper","description":"Beat the first boss.",
          "icon_url":null,"hidden":true,"unlocked_at":null}
     ]}"#,
 };
@@ -679,7 +679,7 @@ fn achievement_stub(unlock: Reply, list: Reply) -> Stub {
 
 const UNLOCK_OK: Reply = Reply {
     status: "200 OK",
-    body: r#"{"key":"first_blood","unlocked_at":"2026-05-01T12:34:56Z",
+    body: r#"{"key":"first-blood","unlocked_at":"2026-05-01T12:34:56Z",
               "already_unlocked":false,"queued":false}"#,
 };
 
@@ -689,7 +689,7 @@ fn listing_achievements_fills_the_cache_that_is_unlocked_reads() {
 
     let client = ArcaneClient::init().expect("init");
     assert_eq!(
-        client.achievements().is_unlocked("first_blood"),
+        client.achievements().is_unlocked("first-blood"),
         None,
         "nothing is known before list()"
     );
@@ -697,7 +697,7 @@ fn listing_achievements_fills_the_cache_that_is_unlocked_reads() {
     let list = client.achievements().list().expect("list");
 
     assert_eq!(list.len(), 2);
-    assert_eq!(list[0].key, "first_blood");
+    assert_eq!(list[0].key, "first-blood");
     assert_eq!(list[0].title, "First blood");
     assert_eq!(
         list[0].icon_url.as_deref(),
@@ -707,11 +707,11 @@ fn listing_achievements_fills_the_cache_that_is_unlocked_reads() {
     assert!(list[1].hidden);
     assert_eq!(list[1].unlocked_at, None);
 
-    assert_eq!(client.achievements().is_unlocked("first_blood"), Some(true));
-    assert_eq!(client.achievements().is_unlocked("boss.01"), Some(false));
+    assert_eq!(client.achievements().is_unlocked("first-blood"), Some(true));
+    assert_eq!(client.achievements().is_unlocked("boss-01"), Some(false));
     assert_eq!(client.achievements().is_unlocked("never_defined"), None);
     assert_eq!(
-        client.clone().achievements().is_unlocked("first_blood"),
+        client.clone().achievements().is_unlocked("first-blood"),
         Some(true),
         "clones share the cache"
     );
@@ -728,16 +728,16 @@ fn unlocking_reports_an_already_unlocked_achievement_as_a_success() {
     let stub = achievement_stub(
         Reply {
             status: "200 OK",
-            body: r#"{"key":"first_blood","unlocked_at":"2026-05-01T12:34:56Z",
+            body: r#"{"key":"first-blood","unlocked_at":"2026-05-01T12:34:56Z",
                       "already_unlocked":true,"queued":false}"#,
         },
         ACHIEVEMENTS,
     );
 
     let client = ArcaneClient::init().expect("init");
-    let unlock = client.achievements().unlock("first_blood").expect("unlock");
+    let unlock = client.achievements().unlock("first-blood").expect("unlock");
 
-    assert_eq!(unlock.key, "first_blood");
+    assert_eq!(unlock.key, "first-blood");
     assert_eq!(unlock.unlocked_at, 1_777_638_896);
     assert!(unlock.already_unlocked);
     assert!(!unlock.queued);
@@ -745,7 +745,7 @@ fn unlocking_reports_an_already_unlocked_achievement_as_a_success() {
     let posted = stub.matching("/unlock");
     assert_eq!(posted.len(), 1);
     assert!(posted[0].line.starts_with(
-        "POST /v1/games/7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34/achievements/first_blood/unlock"
+        "POST /v1/games/7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34/achievements/first-blood/unlock"
     ));
 }
 
@@ -754,7 +754,7 @@ fn a_queued_unlock_is_a_success_and_updates_the_cache() {
     let _stub = achievement_stub(
         Reply {
             status: "200 OK",
-            body: r#"{"key":"boss.01","unlocked_at":"2026-05-01T12:34:56Z",
+            body: r#"{"key":"boss-01","unlocked_at":"2026-05-01T12:34:56Z",
                       "already_unlocked":false,"queued":true}"#,
         },
         ACHIEVEMENTS,
@@ -762,17 +762,17 @@ fn a_queued_unlock_is_a_success_and_updates_the_cache() {
 
     let client = ArcaneClient::init().expect("init");
     client.achievements().list().expect("list");
-    assert_eq!(client.achievements().is_unlocked("boss.01"), Some(false));
+    assert_eq!(client.achievements().is_unlocked("boss-01"), Some(false));
 
     let unlock = client
         .achievements()
-        .unlock("boss.01")
+        .unlock("boss-01")
         .expect("queued unlock");
 
     assert!(unlock.queued);
     assert!(!unlock.already_unlocked);
     assert_eq!(unlock.unlocked_at, 1_777_638_896);
-    assert_eq!(client.achievements().is_unlocked("boss.01"), Some(true));
+    assert_eq!(client.achievements().is_unlocked("boss-01"), Some(true));
 }
 
 #[test]
@@ -788,7 +788,7 @@ fn an_unknown_achievement_is_its_own_error_code() {
     let client = ArcaneClient::init().expect("init");
     let err = client
         .achievements()
-        .unlock("not_in_the_portal")
+        .unlock("not-in-the-portal")
         .expect_err("unknown achievement");
 
     assert_eq!(err.code(), "unknown_achievement");
@@ -796,7 +796,7 @@ fn an_unknown_achievement_is_its_own_error_code() {
     assert!(err
         .context()
         .iter()
-        .any(|(k, v)| k == "achievement_key" && v == "not_in_the_portal"));
+        .any(|(k, v)| k == "achievement_key" && v == "not-in-the-portal"));
 }
 
 #[test]
@@ -811,11 +811,11 @@ fn a_desktop_without_the_achievement_routes_degrades_to_feature_unavailable() {
 
     let listed = client.achievements().list().expect_err("no route");
     assert_eq!(listed.code(), "feature_unavailable");
-    assert_eq!(client.achievements().is_unlocked("first_blood"), None);
+    assert_eq!(client.achievements().is_unlocked("first-blood"), None);
 
     let unlocked = client
         .achievements()
-        .unlock("first_blood")
+        .unlock("first-blood")
         .expect_err("no route");
     assert_eq!(unlocked.code(), "feature_unavailable");
     assert!(unlocked.hint().expect("hint").contains("Update"));
@@ -864,7 +864,7 @@ fn a_json_404_with_a_code_this_sdk_does_not_know_is_still_feature_unavailable() 
     assert_eq!(
         client
             .achievements()
-            .unlock("first_blood")
+            .unlock("first-blood")
             .expect_err("no route")
             .code(),
         "feature_unavailable"
@@ -884,7 +884,7 @@ fn offline_only_mode_refuses_both_achievement_calls_without_a_request() {
 
     let unlocked = client
         .achievements()
-        .unlock("first_blood")
+        .unlock("first-blood")
         .expect_err("offline only");
     assert_eq!(unlocked.code(), "network_required");
     assert!(unlocked
@@ -906,7 +906,7 @@ fn the_c_abi_singleton_sees_the_cache_filled_through_its_clone() {
     let _stub = achievement_stub(
         Reply {
             status: "200 OK",
-            body: r#"{"key":"boss.01","unlocked_at":"2026-05-01T12:34:56Z",
+            body: r#"{"key":"boss-01","unlocked_at":"2026-05-01T12:34:56Z",
                       "already_unlocked":false,"queued":false}"#,
         },
         ACHIEVEMENTS,
@@ -914,7 +914,7 @@ fn the_c_abi_singleton_sees_the_cache_filled_through_its_clone() {
 
     assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
     assert_eq!(
-        unsafe { ffi::arcane_sdk_achievement_is_unlocked(c"first_blood".as_ptr()) },
+        unsafe { ffi::arcane_sdk_achievement_is_unlocked(c"first-blood".as_ptr()) },
         -4,
         "nothing is known before the list is loaded"
     );
@@ -923,19 +923,19 @@ fn the_c_abi_singleton_sees_the_cache_filled_through_its_clone() {
     assert!(unsafe { ffi::arcane_sdk_achievements_json(buf.as_mut_ptr(), buf.len()) } > 0);
 
     assert_eq!(
-        unsafe { ffi::arcane_sdk_achievement_is_unlocked(c"first_blood".as_ptr()) },
+        unsafe { ffi::arcane_sdk_achievement_is_unlocked(c"first-blood".as_ptr()) },
         1
     );
     assert_eq!(
-        unsafe { ffi::arcane_sdk_achievement_is_unlocked(c"boss.01".as_ptr()) },
+        unsafe { ffi::arcane_sdk_achievement_is_unlocked(c"boss-01".as_ptr()) },
         0
     );
     assert_eq!(
-        unsafe { ffi::arcane_sdk_achievement_unlock(c"boss.01".as_ptr(), std::ptr::null_mut(), 0) },
+        unsafe { ffi::arcane_sdk_achievement_unlock(c"boss-01".as_ptr(), std::ptr::null_mut(), 0) },
         0
     );
     assert_eq!(
-        unsafe { ffi::arcane_sdk_achievement_is_unlocked(c"boss.01".as_ptr()) },
+        unsafe { ffi::arcane_sdk_achievement_is_unlocked(c"boss-01".as_ptr()) },
         1,
         "the unlock landed on the singleton's cache, not on a detached clone"
     );
@@ -956,12 +956,12 @@ fn a_key_the_desktop_rejects_is_reported_as_an_invalid_argument() {
     let client = ArcaneClient::init().expect("init");
     let err = client
         .achievements()
-        .unlock("first_blood")
+        .unlock("first-blood")
         .expect_err("rejected key");
 
     assert_eq!(err.code(), "invalid_argument");
     assert!(!err.is_retryable());
-    assert!(err.hint().expect("hint").contains("lowercase"));
+    assert!(err.hint().expect("hint").contains("kebab-case"));
 }
 
 const FRIENDS: Reply = Reply {

@@ -7,16 +7,16 @@ keywords: ["achievements", "unlock", "is_unlocked", "idempotent", "queued", "por
 One line unlocks an achievement:
 
 ```rust
-client.achievements().unlock("first_blood")?;
+client.achievements().unlock("first-blood")?;
 # Ok::<(), arcane_sdk::SdkError>(())
 ```
 
 ```c
 char err[512];
-arcane_sdk_achievement_unlock("first_blood", err, sizeof(err));
+arcane_sdk_achievement_unlock("first-blood", err, sizeof(err));
 ```
 
-Keys come from the **Arcane portal**: you define each achievement there — key, title, description, icon, hidden or not — and the game only ever passes the key. Nothing is declared in code. Keys are lowercase (`a`–`z`, digits, `_`, `-`, `.`, up to 64 bytes), the same charset Arcane enforces on its side.
+Keys come from the **Arcane portal**: you define each achievement there — key, title, description, icon, hidden or not — and the game only ever passes the key. Nothing is declared in code. Keys are kebab-case: groups of `a`–`z` and digits joined by single hyphens (`first-blood`), up to 64 bytes, the same rule Arcane enforces on its side.
 
 ## Unlocking is idempotent
 
@@ -24,7 +24,7 @@ Call it every time the condition holds. Unlocking something the player already h
 
 ```rust
 if boss_defeated {
-    client.achievements().unlock("boss.01")?;   // fine on every frame the boss stays dead
+    client.achievements().unlock("boss-01")?;   // fine on every frame the boss stays dead
 }
 # Ok::<(), arcane_sdk::SdkError>(())
 ```
@@ -61,7 +61,7 @@ for achievement in client.achievements().list()? {
 `is_unlocked` reads that cache — no I/O, no failure, safe to call from anywhere:
 
 ```rust
-match client.achievements().is_unlocked("first_blood") {
+match client.achievements().is_unlocked("first-blood") {
     Some(true) => show_badge(),
     Some(false) => show_locked(),
     None => {}     // list() has never succeeded, or the key is not in the list
@@ -75,7 +75,7 @@ match client.achievements().is_unlocked("first_blood") {
 When the Arcane desktop app has no connection, it stores the unlock and answers `queued: true`. That is still `Ok`:
 
 ```rust
-let unlock = client.achievements().unlock("first_blood")?;
+let unlock = client.achievements().unlock("first-blood")?;
 if unlock.queued {
     // Recorded locally, synchronised when Arcane reconnects. Show the toast anyway.
 }
@@ -109,16 +109,16 @@ Full table and what to do about each: [Errors](/concepts/errors).
 ```c
 char json[4096];
 if (arcane_sdk_achievements_json(json, sizeof(json)) > 0) {
-  /* {"achievements":[{"key":"first_blood","title":"…","description":"…",
+  /* {"achievements":[{"key":"first-blood","title":"…","description":"…",
       "icon_url":"…","hidden":false,"unlocked_at":1777638896}]} */
 }
 
 char err[512];
-if (arcane_sdk_achievement_unlock("first_blood", err, sizeof(err)) != 0) {
+if (arcane_sdk_achievement_unlock("first-blood", err, sizeof(err)) != 0) {
   /* err is "code: message — hint (context…)" */
 }
 
-int unlocked = arcane_sdk_achievement_is_unlocked("first_blood");  /* 1, 0, or -4 */
+int unlocked = arcane_sdk_achievement_is_unlocked("first-blood");  /* 1, 0, or -4 */
 ```
 
 `arcane_sdk_achievements_json` is the C form of `list()` — it makes the same call and fills the same cache, so `arcane_sdk_achievement_is_unlocked` returns `-4` until it has succeeded once. Details: [C ABI](/reference/c-abi).

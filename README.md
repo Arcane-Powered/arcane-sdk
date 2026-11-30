@@ -19,7 +19,7 @@ client.is_owned();  // ownership as of the last check
 client.frame();     // once per rendered frame — an atomic load, for FPS sampling
 client.session();   // tracking state, playtime, FPS samples
 
-client.achievements().unlock("first_blood")?;   // idempotent, one loopback call
+client.achievements().unlock("first-blood")?;   // idempotent, one loopback call
 client.friends().list()?;                       // friends, with online and in_game
 
 // P2P: Arcane hosts the lobby and the join code, your netcode does the rest.

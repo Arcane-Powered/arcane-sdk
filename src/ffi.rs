@@ -1577,12 +1577,12 @@ mod tests {
         );
         assert_eq!(
             unsafe {
-                arcane_sdk_achievement_unlock(c"first_blood".as_ptr(), buf.as_mut_ptr(), buf.len())
+                arcane_sdk_achievement_unlock(c"first-blood".as_ptr(), buf.as_mut_ptr(), buf.len())
             },
             ARCANE_ERR_ARGUMENT
         );
         assert_eq!(
-            unsafe { arcane_sdk_achievement_is_unlocked(c"first_blood".as_ptr()) },
+            unsafe { arcane_sdk_achievement_is_unlocked(c"first-blood".as_ptr()) },
             ARCANE_ERR_NOT_INITIALIZED
         );
     }

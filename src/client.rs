@@ -288,7 +288,7 @@ impl ArcaneClient {
     ///
     /// ```no_run
     /// # let client = arcane_sdk::ArcaneClient::init()?;
-    /// client.achievements().unlock("first_blood")?;
+    /// client.achievements().unlock("first-blood")?;
     /// # Ok::<(), arcane_sdk::SdkError>(())
     /// ```
     pub fn achievements(&self) -> Achievements<'_> {
