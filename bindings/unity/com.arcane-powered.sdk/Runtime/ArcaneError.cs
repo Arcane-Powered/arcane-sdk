@@ -39,6 +39,15 @@ namespace ArcanePowered
         /// <summary>The signed-in account does not own this title.</summary>
         NotOwned,
 
+        /// <summary>A free-period copy whose access has ended.</summary>
+        AccessExpired,
+
+        /// <summary>A pre-order copy launched before the release date.</summary>
+        NotReleased,
+
+        /// <summary>The copy is a demo but the installed build is the full game.</summary>
+        DemoBuildRequired,
+
         /// <summary>No usable offline ticket, and the refresh needs the network.</summary>
         NetworkRequired,
 
@@ -350,6 +359,9 @@ namespace ArcanePowered
                 case "device_mismatch": return ArcaneErrorCode.DeviceMismatch;
                 case "clock_rollback": return ArcaneErrorCode.ClockRollback;
                 case "not_owned": return ArcaneErrorCode.NotOwned;
+                case "access_expired": return ArcaneErrorCode.AccessExpired;
+                case "not_released": return ArcaneErrorCode.NotReleased;
+                case "demo_build_required": return ArcaneErrorCode.DemoBuildRequired;
                 case "network_required": return ArcaneErrorCode.NetworkRequired;
                 case "not_authenticated": return ArcaneErrorCode.NotAuthenticated;
                 case "arcane_unavailable": return ArcaneErrorCode.ArcaneUnavailable;

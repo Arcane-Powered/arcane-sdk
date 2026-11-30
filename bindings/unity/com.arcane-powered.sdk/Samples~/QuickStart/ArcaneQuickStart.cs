@@ -17,7 +17,7 @@ public sealed class ArcaneQuickStart : MonoBehaviour
 {
     [SerializeField]
     [Tooltip("An achievement key from the Arcane portal, unlocked with the button below.")]
-    private string achievementKey = "first_blood";
+    private string achievementKey = "first-blood";
 
     private string _status = "…";
     private ArcaneAchievement[] _achievements;

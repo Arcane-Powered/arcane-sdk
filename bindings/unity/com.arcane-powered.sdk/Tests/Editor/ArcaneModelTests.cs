@@ -45,10 +45,10 @@ namespace ArcanePowered.Tests
         public void AnUnlockedAchievementCarriesItsTimestamp()
         {
             ArcaneAchievement achievement = ArcaneAchievement.FromJson(ArcaneJson.Parse(
-                "{\"key\":\"first_blood\",\"title\":\"First blood\",\"description\":\"d\"," +
+                "{\"key\":\"first-blood\",\"title\":\"First blood\",\"description\":\"d\"," +
                 "\"icon_url\":\"https://cdn/i.png\",\"hidden\":false,\"unlocked_at\":1777638896}"));
 
-            Assert.AreEqual("first_blood", achievement.Key);
+            Assert.AreEqual("first-blood", achievement.Key);
             Assert.IsTrue(achievement.IsUnlocked);
             Assert.AreEqual(1777638896, achievement.UnlockedAt.Value.ToUnixTimeSeconds());
         }

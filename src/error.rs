@@ -22,6 +22,12 @@ pub enum ErrorCode {
     ClockRollback,
     /// Cloud confirmed the signed-in account does not own this title.
     NotOwned,
+    /// A free-period copy whose access has ended; buying the game lifts it.
+    AccessExpired,
+    /// A pre-order copy launched before the game's release date.
+    NotReleased,
+    /// The copy is a demo but the installed build is the full game.
+    DemoBuildRequired,
     /// No usable offline ticket, and a refresh needs the network.
     NetworkRequired,
     /// Arcane desktop is reachable but nobody is signed in.
@@ -85,6 +91,9 @@ impl ErrorCode {
             Self::DeviceMismatch => "device_mismatch",
             Self::ClockRollback => "clock_rollback",
             Self::NotOwned => "not_owned",
+            Self::AccessExpired => "access_expired",
+            Self::NotReleased => "not_released",
+            Self::DemoBuildRequired => "demo_build_required",
             Self::NetworkRequired => "network_required",
             Self::NotAuthenticated => "not_authenticated",
             Self::ArcaneUnavailable => "arcane_unavailable",
@@ -327,6 +336,18 @@ impl SdkError {
 
     pub(crate) fn no_open_session(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::NoOpenSession, message)
+    }
+
+    pub(crate) fn access_expired(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::AccessExpired, message)
+    }
+
+    pub(crate) fn not_released(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotReleased, message)
+    }
+
+    pub(crate) fn demo_build_required(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::DemoBuildRequired, message)
     }
 
     pub(crate) fn rate_limited(message: impl Into<String>) -> Self {

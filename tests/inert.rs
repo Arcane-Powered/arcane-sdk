@@ -85,7 +85,7 @@ fn a_game_started_outside_arcane_stays_inert() {
 
         assert_ne!(ffi::arcane_sdk_refresh(ptr, len), 0);
         assert_ne!(
-            ffi::arcane_sdk_achievement_unlock(c"first_blood".as_ptr(), ptr, len),
+            ffi::arcane_sdk_achievement_unlock(c"first-blood".as_ptr(), ptr, len),
             0
         );
         assert_ne!(
@@ -100,7 +100,7 @@ fn a_game_started_outside_arcane_stays_inert() {
             ffi::arcane_sdk_lobby_close(c"lobby-1".as_ptr(), ptr, len),
             0
         );
-        assert!(ffi::arcane_sdk_achievement_is_unlocked(c"first_blood".as_ptr()) < 0);
+        assert!(ffi::arcane_sdk_achievement_is_unlocked(c"first-blood".as_ptr()) < 0);
     }
     assert!(ffi::arcane_sdk_ownership() < 0);
     assert_eq!(ffi::arcane_sdk_ticket_expires_at(), -1);

@@ -23,7 +23,7 @@ public sealed class Boot : MonoBehaviour
             return;
         }
 
-        Arcane.Achievements.Unlock("first_blood");   // idempotent
+        Arcane.Achievements.Unlock("first-blood");   // idempotent
     }
 }
 ```
@@ -107,7 +107,7 @@ Every call that can fail has two forms: `TryX(out ArcaneError)` returns `false`,
 
 ```csharp
 ArcaneError error;
-if (!Arcane.Achievements.TryUnlock("boss.01", out error))
+if (!Arcane.Achievements.TryUnlock("boss-01", out error))
 {
     Debug.LogWarning(error);                     // "unknown_achievement: … — Check the key …"
     if (error.Retryable) { QueueRetry(); }

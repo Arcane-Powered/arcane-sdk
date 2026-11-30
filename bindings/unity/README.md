@@ -18,7 +18,7 @@ void Start()
         return;
     }
 
-    Arcane.Achievements.Unlock("first_blood");          // idempotent
+    Arcane.Achievements.Unlock("first-blood");          // idempotent
     ArcaneFriendList friends = Arcane.Friends.List();   // one loopback call
 }
 ```

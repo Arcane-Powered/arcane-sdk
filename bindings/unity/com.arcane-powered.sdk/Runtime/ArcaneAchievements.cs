@@ -100,7 +100,7 @@ namespace ArcanePowered
             {
                 error = ArcaneError.Argument(
                     "An achievement key is required.",
-                    "Pass the key from the Arcane portal — lowercase, up to 64 bytes.");
+                    "Pass the key from the Arcane portal — kebab-case (`first-blood`), up to 64 bytes.");
                 return false;
             }
 

@@ -99,7 +99,7 @@ int arcane_sdk_achievement_unlock(const char *key, char *err_buf, size_t err_len
 
 Unlocks an achievement for the signed-in player. `key` is the key from the Arcane portal (NUL-terminated UTF-8). Idempotent — call it every time the condition holds; an already-unlocked or `queued` (desktop app offline) answer returns `0`.
 
-One synchronous loopback call, so never call it from the render loop. Returns `1` on a null / non-UTF-8 key or before init, `2` on an SDK error written to `err_buf` — `invalid_argument` for a malformed key (keys are lowercase; raised before any call), `unknown_achievement` when the title does not define it. See [Achievements](/concepts/achievements).
+One synchronous loopback call, so never call it from the render loop. Returns `1` on a null / non-UTF-8 key or before init, `2` on an SDK error written to `err_buf` — `invalid_argument` for a malformed key (keys are kebab-case, like `first-blood`; raised before any call), `unknown_achievement` when the title does not define it. See [Achievements](/concepts/achievements).
 
 ### `arcane_sdk_achievement_is_unlocked`
 
@@ -198,7 +198,7 @@ if (arcane_sdk_session_json(json, sizeof(json)) > 0) {
 ```c
 char json[4096];
 if (arcane_sdk_achievements_json(json, sizeof(json)) > 0) {
-  /* {"achievements":[{"key":"first_blood","title":"…","description":"…",
+  /* {"achievements":[{"key":"first-blood","title":"…","description":"…",
       "icon_url":"…","hidden":false,"unlocked_at":1777638896}]} */
 }
 ```
@@ -309,7 +309,7 @@ int boot(void) {
 
 void on_boss_defeated(void) {
   char err[512];
-  arcane_sdk_achievement_unlock("boss.01", err, sizeof(err));   /* idempotent */
+  arcane_sdk_achievement_unlock("boss-01", err, sizeof(err));   /* idempotent */
 }
 
 void host_a_game(void) {

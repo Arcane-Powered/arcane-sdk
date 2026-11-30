@@ -390,6 +390,25 @@ fn map_known_desktop_error(body: &SdkErrorBody) -> Option<SdkError> {
         "not_owned" => SdkError::not_owned("You do not own this game.")
             .with_hint("Buy it on the Arcane Store or marketplace, then retry.")
             .with_context("detail", detail),
+        "access_expired" => SdkError::access_expired("The free period for this game is over.")
+            .with_hint(
+                "The player's free copy no longer grants access; offer the full game instead \
+                 of retrying.",
+            )
+            .with_context("detail", detail),
+        "not_released" => SdkError::not_released("This game is not released yet.")
+            .with_hint(
+                "A pre-ordered copy only plays from the release date; show the player a \
+                 pre-order screen instead of retrying.",
+            )
+            .with_context("detail", detail),
+        "demo_build_required" => SdkError::demo_build_required(
+            "This copy is a demo, but the installed build is the full game.",
+        )
+        .with_hint(
+            "Install the demo build from Arcane Powered, or buy the full game to play this build.",
+        )
+        .with_context("detail", detail),
         "offline" => {
             SdkError::network_required("Arcane could not reach the internet to confirm ownership.")
                 .with_hint("Connect to the internet once via Arcane to obtain an ownership ticket.")
@@ -401,7 +420,7 @@ fn map_known_desktop_error(body: &SdkErrorBody) -> Option<SdkError> {
                 .with_context("detail", detail)
         }
         "invalid_key" => SdkError::invalid_argument("Arcane rejected the achievement key.")
-            .with_hint("Achievement keys are lowercase, exactly as defined in the Arcane portal.")
+            .with_hint("Achievement keys are kebab-case, exactly as defined in the Arcane portal.")
             .with_context("detail", detail),
         "unknown_achievement" => {
             SdkError::unknown_achievement("Arcane does not know this achievement for this title.")
@@ -588,11 +607,28 @@ fn truncate(value: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::ErrorCode;
 
     fn body(error: &str, message: &str) -> SdkErrorBody {
         SdkErrorBody {
             error: error.into(),
             message: message.into(),
+        }
+    }
+
+    #[test]
+    fn maps_the_copy_state_codes_to_their_own_variants() {
+        for (wire, code) in [
+            ("access_expired", ErrorCode::AccessExpired),
+            ("not_released", ErrorCode::NotReleased),
+            ("demo_build_required", ErrorCode::DemoBuildRequired),
+        ] {
+            let err = map_desktop_error(&body(wire, "detail"));
+            assert_eq!(err.error_code(), code);
+            assert_eq!(err.code(), wire);
+            assert!(err.hint().is_some());
+            assert!(!err.is_retryable());
+            assert!(!err.should_refresh_via_desktop());
         }
     }
 
@@ -618,7 +654,7 @@ mod tests {
     fn maps_invalid_key() {
         let err = map_desktop_error(&body("invalid_key", "keys are lowercase"));
         assert_eq!(err.code(), "invalid_argument");
-        assert!(err.hint().unwrap().contains("lowercase"));
+        assert!(err.hint().unwrap().contains("kebab-case"));
         assert!(!err.is_retryable());
     }
 

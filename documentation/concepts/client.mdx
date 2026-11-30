@@ -18,6 +18,7 @@ The client does that work **once** and holds the result:
 | Signed-in account | `user_id()` | `ARCANE_USER_ID`, then the ticket file, `session.json`, or the desktop |
 | Ownership | `ownership()` / `is_owned()` | the ownership check |
 | Device fingerprint | `device_hash()` | this machine, for this account |
+| Free-period copy | `is_trial()` | the ticket's `acc: "trial"` claim; its expiry is then the end of access |
 | Ticket expiry | `ticket_expires_at()` | the ticket's `exp` claim |
 | Last check | `checked_at()` | when `init` or `refresh` last succeeded |
 | Play session | `session()` | the [session](/concepts/session) opened by `init` |
@@ -65,8 +66,8 @@ client.shutdown();                           // end it now, 2-second timeout
 Achievements, friends and lobbies hang off the same client, and cost nothing until you call them:
 
 ```rust
-client.achievements().unlock("first_blood")?;      // idempotent, one loopback call
-client.achievements().is_unlocked("first_blood");  // from the cache list() filled
+client.achievements().unlock("first-blood")?;      // idempotent, one loopback call
+client.achievements().is_unlocked("first-blood");  // from the cache list() filled
 client.friends().list()?;                          // friends, online, in_game
 client.p2p().create_lobby(4, Visibility::Code, my_endpoint)?;   // a lobby and a join code
 client.p2p().poll_events();                        // what happened since last time
@@ -102,7 +103,7 @@ char user_id[64];
 int written = arcane_sdk_user_id(user_id, sizeof(user_id));
 
 arcane_sdk_frame();     /* once per rendered frame */
-arcane_sdk_achievement_unlock("first_blood", err, sizeof(err));
+arcane_sdk_achievement_unlock("first-blood", err, sizeof(err));
 
 char friends[8192];
 arcane_sdk_friends_json(friends, sizeof(friends));
