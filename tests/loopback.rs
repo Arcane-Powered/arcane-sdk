@@ -2608,3 +2608,51 @@ fn the_c_abi_reports_an_empty_receive_queue_and_no_events() {
 
     ffi::arcane_sdk_shutdown();
 }
+
+fn saves_stub(saves_reply: Reply) -> Stub {
+    Stub::start_with(move |request| {
+        if request.line.contains("/v1/health") {
+            HEALTHY
+        } else if request.line.contains("/saves/") {
+            saves_reply
+        } else {
+            DRM_OFF
+        }
+    })
+}
+
+#[test]
+fn the_c_abi_tells_a_missing_save_slot_from_a_failed_read() {
+    assert_ne!(ffi::ARCANE_ERR_NOT_FOUND, ffi::ARCANE_ERR_UNAVAILABLE);
+
+    let missing = saves_stub(Reply {
+        status: "404 Not Found",
+        body: r#"{"ok":false,"error":"slot_not_found","message":"No such slot."}"#,
+    });
+    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    let slot = std::ffi::CString::new("slot-1").unwrap();
+    let mut buf = [0u8; 16];
+    let mut out_size = 99usize;
+    let rc = unsafe {
+        ffi::arcane_sdk_saves_read(slot.as_ptr(), buf.as_mut_ptr(), buf.len(), &mut out_size)
+    };
+    assert_eq!(rc, ffi::ARCANE_ERR_NOT_FOUND);
+    assert_eq!(out_size, 0);
+    ffi::arcane_sdk_shutdown();
+    drop(missing);
+
+    let failing = saves_stub(Reply {
+        status: "500 Internal Server Error",
+        body: r#"{"ok":false,"error":"internal","message":"boom"}"#,
+    });
+    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    let rc = unsafe {
+        ffi::arcane_sdk_saves_read(slot.as_ptr(), buf.as_mut_ptr(), buf.len(), &mut out_size)
+    };
+    assert_eq!(rc, ffi::ARCANE_ERR_UNAVAILABLE);
+    let mut json = [0 as c_char; 512];
+    let written = unsafe { ffi::arcane_sdk_last_error_json(json.as_mut_ptr(), json.len()) };
+    assert!(written > 0);
+    ffi::arcane_sdk_shutdown();
+    drop(failing);
+}

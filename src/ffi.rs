@@ -12,7 +12,8 @@
 //!   into `err_buf`.
 //! - **Getters** return the number of bytes written (excluding the NUL) when they
 //!   succeed, or a negative value: `-1` not initialised, `-2` bad argument,
-//!   `-3` buffer too small, `-4` value not available.
+//!   `-3` buffer too small, `-4` value not available, `-5` not found
+//!   (`arcane_sdk_saves_read` only: the slot does not exist).
 //!
 //! Every failure is also recorded for `arcane_sdk_last_error_json`.
 //!
@@ -44,6 +45,7 @@ pub const ARCANE_ERR_NOT_INITIALIZED: c_int = -1;
 pub const ARCANE_ERR_BAD_BUFFER: c_int = -2;
 pub const ARCANE_ERR_BUFFER_TOO_SMALL: c_int = -3;
 pub const ARCANE_ERR_UNAVAILABLE: c_int = -4;
+pub const ARCANE_ERR_NOT_FOUND: c_int = -5;
 
 /// `arcane_sdk_ownership` results.
 pub const ARCANE_OWNERSHIP_OWNED: c_int = 0;
@@ -1486,8 +1488,10 @@ pub unsafe extern "C" fn arcane_sdk_saves_list_json(buf: *mut c_char, len: usize
 /// - `-2` when `slot` is null or invalid UTF-8;
 /// - `-3` when `buf` is too small (`*out_size`, if non-null, receives the
 ///   required byte length so the caller can allocate and retry);
-/// - `-4` when the slot does not exist (with `arcane_sdk_last_error_json` empty)
-///   or an SDK error occurred (readable with `arcane_sdk_last_error_json`).
+/// - `-4` when an SDK error occurred (readable with
+///   `arcane_sdk_last_error_json`): the slot may exist, so never treat it as
+///   "no save";
+/// - `-5` when the slot does not exist (`*out_size`, if non-null, is `0`).
 ///
 /// # Safety
 ///
@@ -1529,7 +1533,7 @@ pub unsafe extern "C" fn arcane_sdk_saves_read(
                 if !out_size.is_null() {
                     *out_size = 0;
                 }
-                ARCANE_ERR_UNAVAILABLE
+                ARCANE_ERR_NOT_FOUND
             }
             Err(err) => {
                 store_error(&err);

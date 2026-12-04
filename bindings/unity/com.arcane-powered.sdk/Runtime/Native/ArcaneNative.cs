@@ -38,6 +38,7 @@ namespace ArcanePowered.Native
         internal const int ErrBadBuffer = -2;
         internal const int ErrBufferTooSmall = -3;
         internal const int ErrUnavailable = -4;
+        internal const int ErrNotFound = -5;
 
         // arcane_sdk_ownership results.
         internal const int OwnershipOwned = 0;

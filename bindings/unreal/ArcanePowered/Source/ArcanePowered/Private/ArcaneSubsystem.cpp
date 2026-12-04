@@ -10,7 +10,7 @@ namespace
 {
 	constexpr int32 ArcaneOk = 0;
 	constexpr int32 ArcaneErrBufferTooSmall = -3;
-	constexpr int32 ArcaneErrUnavailable = -4;
+	constexpr int32 ArcaneErrNotFound = -5;
 
 	bool ReadNativeJsonString(FArcanePoweredModule::FnGetStr Fn, FString& OutJson, FArcaneError& OutError)
 	{
@@ -391,20 +391,20 @@ bool UArcaneSubsystem::ReadSave(const FString& Slot, TArray<uint8>& OutData, boo
 		return true;
 	}
 
-	if (Rc == ArcaneErrUnavailable)
+	if (Rc == ArcaneErrNotFound)
 	{
-		FArcaneError Last = ReadLastNativeError();
-		if (!Last.IsError())
-		{
-			bOutFound = false;
-			OutError = FArcaneError::Ok();
-			return true;
-		}
-		OutError = Last;
-		return false;
+		bOutFound = false;
+		OutError = FArcaneError::Ok();
+		return true;
 	}
 
 	OutError = ReadLastNativeError();
+	if (!OutError.IsError())
+	{
+		OutError.Code = EArcaneErrorCode::Unknown;
+		OutError.CodeName = TEXT("unknown");
+		OutError.Message = FString::Printf(TEXT("Reading save slot '%s' failed (code %d)."), *Slot, Rc);
+	}
 	return false;
 }
 
