@@ -43,7 +43,8 @@ Two conventions, by function kind. Both are in the header as named constants.
 | `-1` | `ARCANE_ERR_NOT_INITIALIZED` | `arcane_sdk_init` has not succeeded |
 | `-2` | `ARCANE_ERR_BAD_BUFFER` | Null buffer or zero length |
 | `-3` | `ARCANE_ERR_BUFFER_TOO_SMALL` | Buffer left as an empty string, never truncated |
-| `-4` | `ARCANE_ERR_UNAVAILABLE` | No value to report |
+| `-4` | `ARCANE_ERR_UNAVAILABLE` | No value to report. From `arcane_sdk_saves_read`, an SDK error (see `arcane_sdk_last_error_json`) — never "no save" |
+| `-5` | `ARCANE_ERR_NOT_FOUND` | `arcane_sdk_saves_read` only: the slot does not exist |
 
 ## Actions
 
@@ -184,6 +185,8 @@ int  arcane_sdk_lobby_events_json(char *buf, size_t len);
 No call ever unwinds into the engine: a panic inside the SDK is caught at the C boundary, recorded as an `internal` error readable with `arcane_sdk_last_error_json`, and the call returns its usual failure value.
 
 `arcane_sdk_ownership` returns `ARCANE_OWNERSHIP_OWNED` (`0`) or `ARCANE_OWNERSHIP_DRM_DISABLED` (`1`). Both mean *launch the game*.
+
+`arcane_sdk_saves_read` returns the byte count on success, `-5` (`ARCANE_ERR_NOT_FOUND`, with `*out_size` set to `0`) when the slot does not exist, and `-4` when an SDK error occurred. Treat `-4` as a failed read, never as an empty save: writing a fresh save after it can overwrite the player's existing one. The last-error state is shared by the whole process, so the return code alone tells the two cases apart.
 
 `arcane_sdk_last_error_json` writes the last failure as JSON — `{"code","message","hint","retryable","context"}` — for engines that want to render full detail. It returns `-4` when nothing has failed since the last success.
 

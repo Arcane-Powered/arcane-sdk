@@ -180,15 +180,16 @@ namespace ArcanePowered
                 return true;
             }
 
+            if (rc == ArcaneNative.ErrNotFound)
+            {
+                data = null;
+                return true;
+            }
+
             if (rc == ArcaneNative.ErrUnavailable)
             {
-                ArcaneError last = ArcaneError.FromLastError();
-                if (last == null)
-                {
-                    data = null;
-                    return true;
-                }
-                error = last;
+                error = ArcaneError.FromLastError() ?? ArcaneError.InvalidResponse(
+                    "Reading the save slot failed and the Arcane SDK reported no error.");
                 return false;
             }
 

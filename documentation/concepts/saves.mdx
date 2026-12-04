@@ -66,6 +66,8 @@ var status = await Arcane.Saves.StatusAsync();
 await Arcane.Saves.FlushAsync();
 ```
 
+A slot that does not exist reads as `null` (Unity), `bOutFound == false` (Unreal) or `None` (Rust). A failed read is an error in every binding and is never reported as a missing slot, so do not create a fresh save after one.
+
 ## Error codes
 
 | Code | Meaning |
