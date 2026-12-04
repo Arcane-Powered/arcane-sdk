@@ -1,0 +1,19 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "4.27",
+	"Category": "",
+	"Description": "Sample Unreal Engine project showcasing the Arcane Powered SDK (ownership, achievements, cloud saves, friends, P2P lobbies, coop net).",
+	"Modules": [
+		{
+			"Name": "ArcaneSample",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "ArcanePowered",
+			"Enabled": true
+		}
+	]
+}

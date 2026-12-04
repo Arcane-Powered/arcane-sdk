@@ -42,6 +42,7 @@
             "group": "Engines",
             "pages": [
               "engines/unity",
+              "engines/unreal",
               "engines/web"
             ]
           },
