@@ -188,6 +188,8 @@ No call ever unwinds into the engine: a panic inside the SDK is caught at the C 
 
 `arcane_sdk_saves_read` returns the byte count on success, `-5` (`ARCANE_ERR_NOT_FOUND`, with `*out_size` set to `0`) when the slot does not exist, and `-4` when an SDK error occurred. Treat `-4` as a failed read, never as an empty save: writing a fresh save after it can overwrite the player's existing one. The last-error state is shared by the whole process, so the return code alone tells the two cases apart.
 
+Migration: before this version, a missing slot returned `-4` with an empty last error. It now returns `-5` (`ARCANE_ERR_NOT_FOUND`), and `-4` always means a failed read with an error set. Integrators who treated `-4` with an empty error as "no save" must switch to `-5`.
+
 `arcane_sdk_last_error_json` writes the last failure as JSON — `{"code","message","hint","retryable","context"}` — for engines that want to render full detail. It returns `-4` when nothing has failed since the last success.
 
 `arcane_sdk_session_json` writes the [play session](/concepts/session) state:

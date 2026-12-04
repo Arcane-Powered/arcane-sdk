@@ -10,7 +10,6 @@ namespace
 {
 	constexpr int32 ArcaneOk = 0;
 	constexpr int32 ArcaneErrBufferTooSmall = -3;
-	constexpr int32 ArcaneErrUnavailable = -4;
 	constexpr int32 ArcaneErrNotFound = -5;
 
 	bool ReadNativeJsonString(FArcanePoweredModule::FnGetStr Fn, FString& OutJson, FArcaneError& OutError)
