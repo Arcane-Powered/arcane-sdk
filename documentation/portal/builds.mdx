@@ -1,6 +1,6 @@
 ---
 title: "Builds"
-description: "Upload Windows, macOS, Linux, browser and Android builds from the portal, or from a terminal and CI with a studio API key."
+description: "Upload Windows, macOS, Linux, browser and Android builds from the portal, or from a terminal and CI with a studio API key. Size limits and the malware scan."
 keywords: ["build", "upload", "windows", "macos", "linux", "html5", "web build", "android", "apk", "ci", "github actions", "api key", "draft", "scheduled"]
 ---
 
@@ -25,6 +25,20 @@ You also set the viewport, whether fullscreen is allowed, the network origins th
 ## Android builds
 
 An Android build is exactly one `.apk`. An `.aab` cannot be installed directly, so the portal refuses it. Players who own the game download the APK from their library on the web store, then install it on their phone.
+
+## Build limits and malware scan
+
+Size limits:
+
+- A raw file of a build weighs at most 100 GB.
+- An archive inside a build, recognised by its extension or its content, weighs at most 6 GB. So does every file inside an archive, including files in nested archives.
+- A build that is a single `.zip` at the top level is a container: the zip may weigh up to 100 GB, and each file inside it is held to 6 GB.
+
+Above a limit the build is refused with `build_file_too_large`, and the error names the file. The portal checks the sizes before uploading, and again when the build is scanned.
+
+Every file is scanned for malware in full, and archives are opened so that each file inside is scanned too. Files that did not change since the previous version are not skipped yet, so publishing a big update can take a while. Publishing runs in the background and shows a **Scanning for malware…** progress bar. You can leave the page while it runs.
+
+Nothing is published unless every byte was scanned. A build is refused when a file matches a malware signature (`build_malware_found`) or cannot be fully scanned, for example an encrypted zip (`build_scan_incomplete`).
 
 ## From the command line or CI
 
@@ -56,4 +70,4 @@ After the first build of a title, you can upload from a terminal or a CI job (Gi
   </Step>
 </Steps>
 
-The same rules apply as in the portal: a studio not yet approved cannot upload, a held update waits for review, and browser builds are checked against the same limits. One file is at most 512 MB. Every upload made with a key shows in the studio's activity log.
+The same rules apply as in the portal: a studio not yet approved cannot upload, a held update waits for review, and browser builds are checked against the same limits. The size limits above apply. Desktop builds are uploaded in chunks, with no other per-file cap; browser and Android files are sent whole, at most 512 MB each. Every upload made with a key shows in the studio's activity log.
