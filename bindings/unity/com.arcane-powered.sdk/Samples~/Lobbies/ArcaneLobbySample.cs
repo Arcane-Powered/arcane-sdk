@@ -35,6 +35,11 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         Arcane.Lobbies.MemberLeft += OnMemberLeft;
         Arcane.Lobbies.LobbyClosed += OnLobbyClosed;
         Arcane.Lobbies.ResyncRequested += OnResync;
+
+        // Presence is a separate opt-in: Subscribe arms it, and handling the
+        // event is what lets the runtime pump it for you.
+        Arcane.Friends.PresenceChanged += OnPresenceChanged;
+        Arcane.Friends.Subscribe();
     }
 
     private void OnDisable()
@@ -44,6 +49,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         Arcane.Lobbies.MemberLeft -= OnMemberLeft;
         Arcane.Lobbies.LobbyClosed -= OnLobbyClosed;
         Arcane.Lobbies.ResyncRequested -= OnResync;
+        Arcane.Friends.PresenceChanged -= OnPresenceChanged;
     }
 
     private void Start()
@@ -171,6 +177,17 @@ public sealed class ArcaneLobbySample : MonoBehaviour
             Log("Joined " + lobby.LobbyId + " — connecting to " + Encoding.UTF8.GetString(lobby.HostPayload));
             ConnectTo(lobby.HostPayload);
         });
+    }
+
+    private void OnPresenceChanged(ArcaneFriendEvent presence)
+    {
+        // InGame means this title; PlayingGameId tells "online" apart from
+        // "online but busy in something else".
+        string where = presence.InGame
+            ? "in this game"
+            : presence.PlayingGameId != null ? "playing something else"
+            : presence.Online ? "online" : "offline";
+        Log(presence.UserId + " is now " + where);
     }
 
     private async void InviteAFriend()

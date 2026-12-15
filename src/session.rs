@@ -18,7 +18,9 @@
 //! The same thread carries lobby event polling, but only once the game has
 //! called [`crate::ArcaneClient::p2p`]: it then asks the desktop app for events
 //! on every tick, every 5 seconds while a lobby is open. Heartbeats keep their
-//! own 60-second schedule either way. See [`LobbyPollingState`].
+//! own 60-second schedule either way. See [`LobbyPollingState`]. Friend presence
+//! rides on it too, every 5 seconds once the game called
+//! [`crate::Friends::subscribe`].
 //!
 //! Playtime is measured with [`Instant`], so it is immune to wall-clock changes.
 //! If the desktop app is never reachable, the session's playtime is lost — the
@@ -36,6 +38,7 @@ use serde_json::json;
 use crate::desktop::{post_json, DesktopCall, GAMES_PATH_PREFIX};
 use crate::device::now_unix;
 use crate::error::SdkError;
+use crate::friends::{poll_once as poll_friends_once, FriendsState, PresencePollingState};
 use crate::p2p::{poll_once, LobbyPollingState, P2pState};
 
 const TICK: Duration = Duration::from_secs(60);
@@ -114,6 +117,8 @@ pub struct SessionSnapshot {
     /// Whether the session thread is polling Arcane for lobby events, and why
     /// not when it is not.
     pub lobby_events: LobbyPollingState,
+    /// The same, for friend presence: armed by [`crate::Friends::subscribe`].
+    pub friend_events: PresencePollingState,
 }
 
 impl SessionSnapshot {
@@ -126,6 +131,7 @@ impl SessionSnapshot {
             "samples_taken": self.samples_taken,
             "last_fps_avg": self.last_fps_avg,
             "lobby_events": self.lobby_events.as_str(),
+            "friend_events": self.friend_events.as_str(),
         })
         .to_string()
     }
@@ -182,13 +188,15 @@ pub(crate) struct SessionInner {
     state: Mutex<State>,
     wake: Condvar,
     p2p: Arc<P2pState>,
+    friends: Arc<FriendsState>,
 }
 
 impl SessionInner {
-    fn new(game_id: &str, p2p: Arc<P2pState>) -> Self {
+    fn new(game_id: &str, p2p: Arc<P2pState>, friends: Arc<FriendsState>) -> Self {
         Self {
             game_id: game_id.to_string(),
             p2p,
+            friends,
             window_open: AtomicBool::new(false),
             frames: AtomicU64::new(0),
             started: Instant::now(),
@@ -232,12 +240,17 @@ impl SessionInner {
 
     fn snapshot(&self) -> SessionSnapshot {
         let polling = self.p2p.polling();
+        let friend_polling = self.friends.polling();
         let state = self.lock();
         // No session thread runs while tracking is off, so nothing polls
         // whatever the game armed.
         let lobby_events = match state.tracking {
             TrackingState::Disabled => LobbyPollingState::Off,
             _ => polling,
+        };
+        let friend_events = match state.tracking {
+            TrackingState::Disabled => PresencePollingState::Off,
+            _ => friend_polling,
         };
         let played_seconds = match state.tracking {
             TrackingState::Disabled => 0,
@@ -251,6 +264,7 @@ impl SessionInner {
             samples_taken: state.samples_taken,
             last_fps_avg: state.last_fps_avg,
             lobby_events,
+            friend_events,
         }
     }
 
@@ -395,6 +409,12 @@ impl SessionInner {
         }
     }
 
+    fn poll_friend_events(&self) {
+        if let Some(err) = poll_friends_once(&self.game_id, &self.friends) {
+            self.lock().last_error = Some(err);
+        }
+    }
+
     fn record_error(&self, call: DesktopCall) {
         let error = call.into_sdk_error();
         self.lock().last_error = Some(error);
@@ -478,6 +498,7 @@ fn run(inner: Arc<SessionInner>) {
     let tick = tick_period();
     let mut next_tick = Duration::ZERO;
     let mut next_poll = Duration::ZERO;
+    let mut next_friend_poll = Duration::ZERO;
     loop {
         if inner.stopped() {
             return;
@@ -495,6 +516,11 @@ fn run(inner: Arc<SessionInner>) {
             next_poll = inner.started.elapsed() + inner.p2p.poll_period(tick);
         }
 
+        if inner.friends.armed() && inner.started.elapsed() >= next_friend_poll {
+            inner.poll_friend_events();
+            next_friend_poll = inner.started.elapsed() + inner.friends.poll_period(tick);
+        }
+
         if inner.stopped() {
             return;
         }
@@ -507,6 +533,9 @@ fn run(inner: Arc<SessionInner>) {
                 .map_or(next_tick, |window| window.min(next_tick));
             if inner.p2p.armed() {
                 deadline = deadline.min(next_poll);
+            }
+            if inner.friends.armed() {
+                deadline = deadline.min(next_friend_poll);
             }
             deadline
         };
@@ -532,9 +561,9 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn dormant(game_id: &str, p2p: Arc<P2pState>) -> Self {
+    pub(crate) fn dormant(game_id: &str, p2p: Arc<P2pState>, friends: Arc<FriendsState>) -> Self {
         Self {
-            inner: Arc::new(SessionInner::new(game_id, p2p)),
+            inner: Arc::new(SessionInner::new(game_id, p2p, friends)),
             ended: AtomicBool::new(false),
         }
     }
@@ -545,6 +574,7 @@ impl Session {
         }
         self.inner.lock().tracking = tracking;
         self.inner.p2p.set_waker(Arc::downgrade(&self.inner));
+        self.inner.friends.set_waker(Arc::downgrade(&self.inner));
 
         let worker = Arc::clone(&self.inner);
         let spawned = thread::Builder::new()
@@ -592,6 +622,7 @@ mod tests {
         SessionInner::new(
             "7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34",
             Arc::new(P2pState::new()),
+            Arc::new(FriendsState::new()),
         )
     }
 
@@ -758,7 +789,11 @@ mod tests {
     #[test]
     fn the_snapshot_carries_the_lobby_polling_state() {
         let p2p = Arc::new(P2pState::new());
-        let inner = SessionInner::new("7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34", Arc::clone(&p2p));
+        let inner = SessionInner::new(
+            "7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34",
+            Arc::clone(&p2p),
+            Arc::new(FriendsState::new()),
+        );
         inner.lock().tracking = TrackingState::Pending;
         assert_eq!(inner.snapshot().lobby_events, LobbyPollingState::Off);
 
@@ -767,10 +802,35 @@ mod tests {
     }
 
     #[test]
+    fn the_snapshot_carries_the_presence_polling_state() {
+        let friends = Arc::new(FriendsState::new());
+        let inner = SessionInner::new(
+            "7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34",
+            Arc::new(P2pState::new()),
+            Arc::clone(&friends),
+        );
+        inner.lock().tracking = TrackingState::Pending;
+        assert_eq!(inner.snapshot().friend_events, PresencePollingState::Off);
+
+        // Listing friends is not subscribing: only `subscribe` arms it.
+        crate::friends::Friends::new("7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34", None, &friends);
+        assert_eq!(inner.snapshot().friend_events, PresencePollingState::Off);
+
+        crate::friends::Friends::new("7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34", None, &friends).subscribe();
+        assert_eq!(inner.snapshot().friend_events, PresencePollingState::Active);
+    }
+
+    #[test]
     fn a_disabled_session_polls_nothing_however_armed_it_is() {
         let p2p = Arc::new(P2pState::new());
-        let inner = SessionInner::new("7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34", Arc::clone(&p2p));
+        let friends = Arc::new(FriendsState::new());
+        let inner = SessionInner::new(
+            "7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34",
+            Arc::clone(&p2p),
+            Arc::clone(&friends),
+        );
         crate::p2p::P2p::new("7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34", &p2p);
+        crate::friends::Friends::new("7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34", None, &friends).subscribe();
 
         assert_eq!(inner.lock().tracking, TrackingState::Disabled);
         assert_eq!(

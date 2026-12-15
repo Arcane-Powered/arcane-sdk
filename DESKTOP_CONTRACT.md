@@ -468,17 +468,24 @@ GET /v1/friends/events?after={cursor}
   that presence itself, so nothing here depends on the game.
 - `lobby_id` and `joinable` mirror the friend's presence: set while they are online in a
   lobby of any visibility but `code`, `joinable` while it has a free slot. The desktop app sends them for any title; the SDK keeps them only when
-  `in_game`, so a game never sees a lobby of another title.
+  `in_game`, so a game never sees a lobby of another title. The same holds for events.
 - `POST /v1/friends/requests` relays to cloud `POST /friends/request { user_id }`. The
   request shows in the other player's launcher; accepting, chat and the overlay stay
   launcher flows.
-- One synchronous round trip on the calling thread. The SDK never polls friends in the
-  background and never opens the deep link for them.
+- `GET /v1/friends` and the request are one synchronous round trip on the calling thread,
+  and the SDK never opens the deep link for them.
 - `GET /v1/friends/events` is the presence queue the desktop keeps per signed-in account,
   fed by the `presence` WebSocket events: 256 events at most, each kept 5 minutes.
   `after` is the last `id` read (0 or absent for everything still queued); `dropped` is
   `true` when events newer than `after` were already evicted, and the caller should read
-  `/v1/friends` again. Today only the web bridge reads it (§14).
+  `/v1/friends` again. The web bridge reads it (§14), and so does the native SDK.
+- The native SDK polls it only once the game called `friends().subscribe()`, never because
+  of `list()`, every 5 seconds. It is a loopback call to a queue the desktop already
+  holds, so it costs no cloud traffic.
+- `dropped: true` becomes one `FriendEvent::Resync`, delivered **before** the events of
+  that same answer. It is not repeated while the cursor stays put.
+- After a failed poll the SDK drops its cursor and opens the next answer with a `Resync`:
+  a restarted desktop app counts ids from 1 again, so the old cursor would hide them.
 
 ### What the SDK does around this
 
@@ -488,9 +495,11 @@ GET /v1/friends/events?after={cursor}
 | Desktop older than this route | Bare `404` → `feature_unavailable` |
 | `401 not_authenticated` | `not_authenticated`, retryable — the player can sign in and retry |
 | `ARCANE_OFFLINE_ONLY` set | `network_required`, raised before any call |
-| A friend is playing another title | Their `in_game` is `false`; `online` still comes through, `joinable` is `false` and `lobby_id` is `None` |
+| A friend is playing another title | Their `in_game` is `false`; `online` and `playing_game_id` still come through, `joinable` is `false` and `lobby_id` is `None` |
 | `send_request` to this player's own id | `invalid_argument`, raised before any call |
 | `404 user_not_found` · `409 already_friends` | The matching SDK code, with `user_id` in the error context |
+| Game never calls `friends().subscribe()` | `/friends/events` is never requested. `session().friend_events` is `off` |
+| Desktop older than `/friends/events` | Bare `404` stops the feed **silently** and for good: `session().friend_events` becomes `unavailable`, `poll_events()` stays empty, and `list()` keeps working |
 
 ---
 

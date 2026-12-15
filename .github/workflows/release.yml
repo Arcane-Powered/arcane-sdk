@@ -200,6 +200,11 @@ jobs:
             cp "${slices[0]}" "out/Assets/Plugins/Arcane/${{ matrix.folder }}/"
           fi
 
+      # A library can build and still be refused by the loader.
+      - name: Load the macOS plugin
+        if: runner.os == 'macOS'
+        run: python3 -c "import ctypes; ctypes.CDLL('out/Assets/Plugins/Arcane/macOS/libarcane_sdk.dylib')"
+
       - name: Upload
         uses: actions/upload-artifact@v4
         with:

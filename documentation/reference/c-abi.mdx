@@ -163,6 +163,8 @@ int  arcane_sdk_saves_delete(const char *slot, char *err_buf, size_t err_len);
 int  arcane_sdk_saves_status_json(char *buf, size_t len);
 int  arcane_sdk_saves_flush(char *err_buf, size_t err_len);
 int  arcane_sdk_friends_json(char *buf, size_t len);
+int  arcane_sdk_friends_subscribe(void);
+int  arcane_sdk_friend_events_json(char *buf, size_t len);
 int  arcane_sdk_last_error_json(char *buf, size_t len);
 
 int  arcane_sdk_lobby_create(uint8_t max_players, int visibility,
@@ -199,11 +201,11 @@ char json[256];
 if (arcane_sdk_session_json(json, sizeof(json)) > 0) {
   /* {"session_id":"…","tracking":"active","played_seconds":1830,
       "fps_sampling":true,"samples_taken":6,"last_fps_avg":59.8,
-      "lobby_events":"active"} */
+      "lobby_events":"active","friend_events":"off"} */
 }
 ```
 
-`tracking` is `"active"`, `"pending"` or `"disabled"`; `lobby_events` is `"off"`, `"active"` or `"unavailable"` — see [Lobbies](/concepts/lobbies).
+`tracking` is `"active"`, `"pending"` or `"disabled"`. `lobby_events` and `friend_events` are each `"off"`, `"active"` or `"unavailable"` — see [Lobbies](/concepts/lobbies) and [Friends](/concepts/friends).
 
 `arcane_sdk_achievements_json` is the C form of the Rust `list()`: it makes one synchronous loopback call, writes every [achievement](/concepts/achievements) of the title, and fills the cache `arcane_sdk_achievement_is_unlocked` reads. Call it on a loading or achievements screen, never per frame.
 
@@ -223,12 +225,27 @@ if (arcane_sdk_achievements_json(json, sizeof(json)) > 0) {
 char json[8192];
 if (arcane_sdk_friends_json(json, sizeof(json)) > 0) {
   /* {"friends":[{"user_id":"…","pseudo":"…","online":true,"in_game":false,
-                   "joinable":false,"lobby_id":null}],
+                   "joinable":false,"lobby_id":null,"playing_game_id":null}],
       "stale":false} */
 }
 ```
 
-`in_game` is `true` for a friend playing this title right now — the one named in `ARCANE_GAME_ID`. `stale` is `true` when the desktop app answered from its cache because it is offline; the list is still usable. A `-4` means the call failed — read `arcane_sdk_last_error_json` for the code.
+`in_game` is `true` for a friend playing this title right now — the one named in `ARCANE_GAME_ID`. `playing_game_id` names whatever title they are in, or `null`, which is what tells "online" apart from "online but busy elsewhere". `stale` is `true` when the desktop app answered from its cache because it is offline; the list is still usable. A `-4` means the call failed — read `arcane_sdk_last_error_json` for the code.
+
+`arcane_sdk_friends_subscribe` arms the live presence feed and returns `0`, or `-1` when no client is initialised. It never blocks. After it, `arcane_sdk_friend_events_json` hands you what changed:
+
+```c
+arcane_sdk_friends_subscribe();          /* once, when the panel opens */
+
+char json[8192];
+if (arcane_sdk_friend_events_json(json, sizeof(json)) > 0) {
+  /* {"events":[{"type":"presence","user_id":"…","online":true,
+      "in_game":true,"playing_game_id":"…",
+      "joinable":true,"lobby_id":"…"}]} */
+}
+```
+
+Like the lobby feed it reads memory only and **drains the queue only once the JSON is safely in your buffer**, so a `-3` loses nothing. `{"type":"resync"}` carries no other field and means: re-read `arcane_sdk_friends_json`. Without `arcane_sdk_friends_subscribe` the array is always empty and nothing is ever polled.
 
 `lobby_id` (else `null`) is the lobby of this title a friend is in, other than a `code` lobby, full or not; `joinable` is `true` when it also has a free slot. Check `joinable` before passing `lobby_id` to `arcane_sdk_lobby_join`.
 

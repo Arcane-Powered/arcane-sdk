@@ -2,6 +2,23 @@
 
 This package tracks the version of the native SDK it wraps.
 
+## 0.19.0
+
+### Added
+
+- **Live friend presence.** Call `Arcane.Friends.Subscribe()` once and handle
+  `PresenceChanged`: a friend who comes online, goes offline, starts or stops
+  playing, or changes lobby is reported within about 5 seconds, on the main
+  thread. `ResyncRequested` means changes were lost: call `List` again.
+  `PollEvents` drains the same queue by hand.
+- `ArcaneFriend.PlayingGameId`, the title a friend is in, whichever it is.
+- `ArcaneSessionInfo.FriendEvents`, the state of the presence feed.
+
+### Fixed
+
+- The macOS native plugin built by `build-plugins.sh` loads again on recent
+  macOS, instead of failing with `plugin_missing`.
+
 ## 0.15.0
 
 No change to the C# API: this release adds `@arcane/sdk-web`, the binding for HTML5

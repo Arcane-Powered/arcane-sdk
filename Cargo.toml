@@ -1,6 +1,6 @@
 [package]
 name = "arcane-sdk"
-version = "0.18.0"
+version = "0.19.0"
 edition = "2021"
 description = "Arcane Powered game SDK core (ownership tickets, DRM checks)"
 license = "MIT OR Apache-2.0"
@@ -30,3 +30,8 @@ base64 = "0.22"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Cargo strips release builds by default, and the result has a misaligned string
+# table that recent macOS refuses to load ("mis-aligned LINKEDIT string pool").
+[profile.release]
+strip = "none"
