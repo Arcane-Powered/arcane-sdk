@@ -141,6 +141,10 @@ namespace ArcanePowered
                 Arcane.Lobbies.PumpEvents();
             }
 
+            // Costs nothing until a game both subscribes and handles the
+            // events, so it needs no setting of its own.
+            Arcane.Friends.PumpEvents();
+
             if (settings.ReportGraphicsSettings)
             {
                 ReportGraphicsIfChanged();

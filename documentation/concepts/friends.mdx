@@ -1,7 +1,7 @@
 ---
 title: "Friends"
 description: "Read this player's friends, who is online, and who is in your game right now."
-keywords: ["friends", "presence", "online", "in_game", "joinable", "friend request", "stale", "launcher"]
+keywords: ["friends", "presence", "online", "in_game", "joinable", "friend request", "stale", "launcher", "subscribe", "poll_events"]
 ---
 
 One line gives you the list:
@@ -26,13 +26,15 @@ Each entry is the signed-in player's friend on Arcane, with their presence right
 | `in_game` | `bool` | Playing **this** title right now |
 | `joinable` | `bool` | `lobby_id` has a free slot |
 | `lobby_id` | `Option<String>` | Their lobby of this title other than a `code` lobby, full or not — `None` otherwise |
+| `playing_game_id` | `Option<String>` | The title they are in, whichever it is — `None` when none |
 
 ```rust
 for friend in client.friends().list()?.friends {
-    match (friend.online, friend.in_game) {
-        (_, true) => show(&friend.pseudo, "In game"),
-        (true, false) => show(&friend.pseudo, "Online"),
-        (false, false) => show(&friend.pseudo, "Offline"),
+    match (friend.online, friend.in_game, &friend.playing_game_id) {
+        (_, true, _) => show(&friend.pseudo, "In game"),
+        (true, false, Some(_)) => show(&friend.pseudo, "Playing something else"),
+        (true, false, None) => show(&friend.pseudo, "Online"),
+        (false, ..) => show(&friend.pseudo, "Offline"),
     }
 }
 # Ok::<(), arcane_sdk::SdkError>(())
@@ -71,6 +73,39 @@ client.friends().send_request(&member.user_id)?;
 
 The request lands in their Arcane Powered launcher, where they accept or decline it; nothing changes in your game until they do, and the next `list()` then shows them. Sending one to a friend, or to someone a request is already pending with, answers `already_friends`.
 
+## Following presence without re-listing
+
+Calling `list()` on a timer works, but it asks the same question over and over. Subscribe once instead and the SDK's background thread collects what changed; you drain it from your UI tick, from memory, with no I/O and no failure:
+
+```rust
+// Once, when the friends panel opens.
+client.friends().subscribe();
+
+// Every tick, or every second — this reads memory only.
+for change in client.friends().poll_events() {
+    match change {
+        FriendEvent::PresenceChanged { user_id, online, in_game, .. } => {
+            update_row(&user_id, online, in_game);
+        }
+        // Changes were lost before you read them: your picture may have drifted.
+        FriendEvent::Resync => refresh_from(client.friends().list()?),
+    }
+}
+# Ok::<(), arcane_sdk::SdkError>(())
+```
+
+**Subscribing is what arms it.** A game that never calls `subscribe()` is never polled for, and `poll_events()` is always empty — the feature costs nothing until you ask for it. `subscribe()` never blocks and never fails; calling it again is free.
+
+The background thread asks the desktop app every 5 seconds, so a friend who comes online, launches your game or opens a lobby shows up within seconds. It reads a queue the desktop app already holds, so it costs no network traffic.
+
+<Note>
+  `poll_events()` **drains** the queue, so each change reaches exactly one caller. In Unity, handle `Arcane.Friends.PresenceChanged` and let the runtime pump it for you, or handle nothing and call `PollEvents()` yourself — not both.
+</Note>
+
+At most 256 changes are held. Past that the oldest are dropped and a `Resync` arrives in their place, which means one thing: re-read `list()`. The same happens to presence that has been sitting unread for more than five minutes, because "Ada came online" is worse than useless an hour after she left.
+
+`session().friend_events` reports what the feed is doing — `off`, `active`, or `unavailable` when the desktop app predates the route (in which case the SDK stops asking, silently and for good, and `list()` keeps working).
+
 ## `stale`
 
 The Arcane desktop app caches the list for 15 seconds. When it is offline it serves that cache and says so:
@@ -98,7 +133,7 @@ A game reads presence and can send a friend request, nothing more. **Accepting, 
 | Code | When |
 |------|------|
 | `not_authenticated` | Nobody is signed in to the Arcane desktop app |
-| `feature_unavailable` | The Arcane desktop app predates the friends route — update it |
+| `feature_unavailable` | The Arcane desktop app predates the friends route — update it. The live feed never raises it: it retires itself instead |
 | `arcane_unavailable` | The desktop app is not running |
 | `network_required` | `ARCANE_OFFLINE_ONLY` is set — raised before any call |
 | `invalid_argument` | `send_request` with a malformed id, or your own — raised before any call |
@@ -113,7 +148,7 @@ Full table and what to do about each: [Errors](/concepts/errors).
 char json[8192];
 if (arcane_sdk_friends_json(json, sizeof(json)) > 0) {
   /* {"friends":[{"user_id":"…","pseudo":"…","online":true,"in_game":false,
-                   "joinable":false,"lobby_id":null}],
+                   "joinable":false,"lobby_id":null,"playing_game_id":null}],
       "stale":false} */
 }
 
@@ -124,6 +159,21 @@ if (arcane_sdk_friend_request(member_user_id, err, sizeof(err)) == 2) {
 ```
 
 `arcane_sdk_friend_request` is an action: `0` on success, `1` for a bad argument or before init, `2` with the reason in `err_buf`. `arcane_sdk_friends_json` is a getter: it returns the bytes written, and a `-4` means it failed — read `arcane_sdk_last_error_json` for the code. Size the buffer to the player's friend list (a few hundred bytes per friend); a short buffer gives `-3` and an empty string, never a truncated one. Details: [C ABI](/reference/c-abi).
+
+The live feed is the same two calls:
+
+```c
+arcane_sdk_friends_subscribe();          /* once, when the panel opens */
+
+char events[8192];
+if (arcane_sdk_friend_events_json(events, sizeof(events)) > 0) {
+  /* {"events":[{"type":"presence","user_id":"…","online":true,
+      "in_game":true,"playing_game_id":"…",
+      "joinable":true,"lobby_id":"…"}]} */
+}
+```
+
+A `-3` leaves every event queued, so retrying with a larger buffer loses nothing.
 
 ## Next steps
 

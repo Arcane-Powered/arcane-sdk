@@ -16,7 +16,7 @@ use std::os::raw::{c_char, c_int};
 
 use arcane_sdk::ffi;
 use arcane_sdk::{
-    ArcaneClient, LobbyEvent, LobbyOptions, LobbyQuery, OwnershipStatus, TrackingState, Visibility,
+    ArcaneClient, FriendEvent, LobbyEvent, LobbyOptions, LobbyQuery, OwnershipStatus, TrackingState, Visibility,
 };
 use tempfile::TempDir;
 
@@ -1604,6 +1604,102 @@ fn lobby_events_are_polled_with_a_cursor_and_delivered_once() {
         client.p2p().poll_events().is_empty(),
         "every event is delivered exactly once"
     );
+}
+
+#[test]
+fn friend_presence_is_live_once_subscribed_and_survives_a_desktop_restart() {
+    let stub = Stub::start_with(|request| {
+        if request.line.contains("/v1/health") {
+            HEALTHY
+        } else if request.line.contains("after=500") {
+            // The desktop app went away while the game was running.
+            Reply {
+                status: "503 Service Unavailable",
+                body: r#"{"error":"unavailable","message":"restarting"}"#,
+            }
+        } else if request.line.contains("after=1 ") {
+            Reply {
+                status: "200 OK",
+                body: r#"{"events":[],"cursor":1,"dropped":false}"#,
+            }
+        } else if request.line.contains("/v1/friends/events") {
+            static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            if CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                Reply {
+                    status: "200 OK",
+                    body: r#"{"events":[{"id":500,"type":"presence","user_id":"user-a","online":true,
+                        "playing_game_id":null,"joinable":false,"lobby_id":null}],
+                        "cursor":500,"dropped":false}"#,
+                }
+            } else {
+                Reply {
+                    status: "200 OK",
+                    body: r#"{"events":[{"id":1,"type":"presence","user_id":"user-a","online":false,
+                        "playing_game_id":null,"joinable":false,"lobby_id":null}],
+                        "cursor":1,"dropped":false}"#,
+                }
+            }
+        } else {
+            DRM_OFF
+        }
+    });
+    std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
+
+    let client = ArcaneClient::init().expect("init");
+    thread::sleep(Duration::from_millis(400));
+    assert!(
+        stub.matching("/v1/friends/events").is_empty(),
+        "nothing is asked before subscribe"
+    );
+
+    client.friends().subscribe();
+    stub.wait_for("after=1 ", 1);
+
+    let presence = |online| FriendEvent::PresenceChanged {
+        user_id: "user-a".into(),
+        online,
+        playing_game_id: None,
+        in_game: false,
+        joinable: false,
+        lobby_id: None,
+    };
+    assert_eq!(
+        client.friends().poll_events(),
+        vec![presence(true), FriendEvent::Resync, presence(false)]
+    );
+    assert_eq!(
+        client.session().friend_events,
+        arcane_sdk::PresencePollingState::Active
+    );
+}
+
+#[test]
+fn a_desktop_without_the_presence_route_retires_the_feed_silently() {
+    let stub = Stub::start_with(|request| {
+        if request.line.contains("/v1/health") {
+            HEALTHY
+        } else if request.line.contains("/v1/friends/events") {
+            Reply {
+                status: "404 Not Found",
+                body: "",
+            }
+        } else {
+            DRM_OFF
+        }
+    });
+    std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
+
+    let client = ArcaneClient::init().expect("init");
+    client.friends().subscribe();
+    stub.wait_for("/v1/friends/events", 1);
+    thread::sleep(Duration::from_millis(500));
+
+    assert_eq!(stub.matching("/v1/friends/events").len(), 1);
+    assert_eq!(
+        client.session().friend_events,
+        arcane_sdk::PresencePollingState::Unavailable
+    );
+    assert!(client.friends().poll_events().is_empty());
 }
 
 /// Drain `poll_events` until `count` events have arrived, or give up.

@@ -6,7 +6,7 @@ use crate::achievements::{AchievementCache, Achievements};
 use crate::desktop::{offline_only, refresh_ownership_via_desktop, RefreshOutcome, OFFLINE_ONLY_ENV};
 use crate::device::{now_unix, primary_device_hash};
 use crate::error::{OwnershipStatus, SdkError};
-use crate::friends::Friends;
+use crate::friends::{Friends, FriendsState};
 use crate::net::{Net, NetState};
 use crate::p2p::{P2p, P2pState};
 use crate::paths::{launch_user_id, load_cached_drm_flag, load_session, SessionState};
@@ -76,6 +76,7 @@ pub struct ArcaneClient {
     checked_at: i64,
     session: Arc<Session>,
     achievements: Arc<AchievementCache>,
+    friends: Arc<FriendsState>,
     p2p: Arc<P2pState>,
     net: Arc<NetState>,
 }
@@ -322,13 +323,18 @@ impl ArcaneClient {
     /// list of its own: the Arcane desktop app caches it and flags a stale
     /// answer.
     ///
+    /// To follow presence live instead of re-listing, call
+    /// [`Friends::subscribe`] once and drain [`Friends::poll_events`] from your
+    /// UI tick. **Subscribing is what arms presence collection** on the
+    /// `arcane-session` thread; a game that never subscribes pays nothing.
+    ///
     /// ```no_run
     /// # let client = arcane_sdk::ArcaneClient::init()?;
     /// client.friends().list()?;
     /// # Ok::<(), arcane_sdk::SdkError>(())
     /// ```
     pub fn friends(&self) -> Friends<'_> {
-        Friends::new(&self.game_id, self.user_id.as_deref())
+        Friends::new(&self.game_id, self.user_id.as_deref(), &self.friends)
     }
 
     /// P2P lobbies for this title: create one, join by code or by id, invite a
@@ -397,6 +403,7 @@ impl ArcaneClient {
 
     fn from_check(game_id: &str, check: OwnershipCheck) -> Self {
         let p2p = Arc::new(P2pState::new());
+        let friends = Arc::new(FriendsState::new());
         Self {
             game_id: game_id.to_string(),
             user_id: check.user_id,
@@ -405,8 +412,13 @@ impl ArcaneClient {
             ticket_expires_at: check.ticket_expires_at,
             trial: check.trial,
             checked_at: now_unix(),
-            session: Arc::new(Session::dormant(game_id, Arc::clone(&p2p))),
+            session: Arc::new(Session::dormant(
+                game_id,
+                Arc::clone(&p2p),
+                Arc::clone(&friends),
+            )),
             achievements: Arc::new(AchievementCache::new()),
+            friends,
             p2p,
             net: Arc::new(NetState::new()),
         }
@@ -414,6 +426,7 @@ impl ArcaneClient {
 
     fn drm_disabled(game_id: &str) -> Result<Self, SdkError> {
         let p2p = Arc::new(P2pState::new());
+        let friends = Arc::new(FriendsState::new());
         let user_id = launch_user_id().or_else(|| match load_session() {
             SessionState::SignedIn(user_id) => Some(user_id),
             _ => None,
@@ -432,8 +445,13 @@ impl ArcaneClient {
             ticket_expires_at: None,
             trial: false,
             checked_at: now_unix(),
-            session: Arc::new(Session::dormant(game_id, Arc::clone(&p2p))),
+            session: Arc::new(Session::dormant(
+                game_id,
+                Arc::clone(&p2p),
+                Arc::clone(&friends),
+            )),
             achievements: Arc::new(AchievementCache::new()),
+            friends,
             p2p,
             net: Arc::new(NetState::new()),
         })

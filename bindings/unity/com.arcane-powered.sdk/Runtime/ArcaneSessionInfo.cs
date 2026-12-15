@@ -16,16 +16,19 @@ namespace ArcanePowered
         Active,
     }
 
-    /// <summary>Whether the session thread is polling Arcane for lobby events.</summary>
+    /// <summary>
+    /// Whether the session thread is polling Arcane for a feed of events —
+    /// lobbies, or friend presence.
+    /// </summary>
     public enum ArcaneLobbyPolling
     {
-        /// <summary>Nothing is polled: no lobby call has been made, or the play session is off.</summary>
+        /// <summary>Nothing is polled: nothing armed it, or the play session is off.</summary>
         Off = 0,
 
         /// <summary>Armed — the session thread asks for events on every tick.</summary>
         Active,
 
-        /// <summary>The Arcane desktop app predates the lobby routes; polling will not restart.</summary>
+        /// <summary>The Arcane desktop app predates the route; polling will not restart.</summary>
         Unavailable,
     }
 
@@ -60,6 +63,12 @@ namespace ArcanePowered
         /// <summary>Whether lobby events are being polled.</summary>
         public ArcaneLobbyPolling LobbyEvents { get; private set; }
 
+        /// <summary>
+        /// The same, for friend presence — armed by
+        /// <see cref="ArcaneFriends.Subscribe"/>.
+        /// </summary>
+        public ArcaneLobbyPolling FriendEvents { get; private set; }
+
         /// <summary>The state a getter reports before a client exists.</summary>
         internal static ArcaneSessionInfo Empty()
         {
@@ -67,6 +76,7 @@ namespace ArcanePowered
             {
                 Tracking = ArcaneTracking.Disabled,
                 LobbyEvents = ArcaneLobbyPolling.Off,
+                FriendEvents = ArcaneLobbyPolling.Off,
             };
         }
 
@@ -82,6 +92,7 @@ namespace ArcanePowered
                 SamplesTaken = (int)root["samples_taken"].AsLong(),
                 LastFpsAverage = root["last_fps_avg"].AsNullableFloat(),
                 LobbyEvents = ParsePolling(root["lobby_events"].AsString()),
+                FriendEvents = ParsePolling(root["friend_events"].AsString()),
             };
         }
 

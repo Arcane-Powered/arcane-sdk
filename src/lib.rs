@@ -36,11 +36,16 @@
 //! ```
 //!
 //! Friends are the same shape: one call gives the list with `online` and
-//! `in_game` for this title, read straight from the Arcane desktop app.
+//! `in_game` for this title, read straight from the Arcane desktop app. To
+//! follow presence live instead of re-listing, subscribe once and drain the
+//! events from your UI tick — the session thread does the asking.
 //!
 //! ```no_run
 //! # let client = arcane_sdk::ArcaneClient::init()?;
 //! client.friends().list()?;
+//!
+//! client.friends().subscribe();
+//! for change in client.friends().poll_events() { /* … */ }
 //! # Ok::<(), arcane_sdk::SdkError>(())
 //! ```
 //!
@@ -90,7 +95,7 @@ mod ticket;
 pub use achievements::{Achievement, Achievements, Unlock, MAX_ACHIEVEMENT_KEY_LEN};
 pub use client::{ArcaneClient, MAX_GAME_ID_LEN};
 pub use error::{ErrorCode, OwnershipStatus, SdkError};
-pub use friends::{Friend, FriendList, Friends};
+pub use friends::{Friend, FriendEvent, FriendList, Friends, PresencePollingState};
 pub use net::{
     Channel, Net, NetEvent, NetMessage, NetOptions, Peer, Route, MAX_RELIABLE_MESSAGE, MAX_UNRELIABLE_MESSAGE,
 };

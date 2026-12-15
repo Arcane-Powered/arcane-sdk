@@ -448,12 +448,14 @@ pub unsafe extern "C" fn arcane_sdk_achievement_is_unlocked(key: *const c_char) 
 }
 
 /// Write this player's friends as JSON into `buf`:
-/// `{"friends":[{"user_id","pseudo","online","in_game","joinable","lobby_id"}],"stale":bool}`.
+/// `{"friends":[{"user_id","pseudo","online","in_game","joinable","lobby_id",
+/// "playing_game_id"}],"stale":bool}`.
 ///
 /// `in_game` is `true` for a friend playing this title right now. `lobby_id`
 /// (else `null`) is their lobby of this title other than a `code` lobby, full or
 /// not, and `joinable` is `true` when it also has a free slot: check it before
-/// passing `lobby_id` to `arcane_sdk_lobby_join`. `stale` is
+/// passing `lobby_id` to `arcane_sdk_lobby_join`. `playing_game_id` names
+/// whatever title they are in, `null` when none. `stale` is
 /// `true` when the Arcane desktop app answered from its cache because it is
 /// offline. This makes one synchronous loopback call — call it when a menu
 /// opens or on a timer of your own, never from the render loop.
@@ -1347,6 +1349,75 @@ pub extern "C" fn arcane_sdk_net_is_open() -> c_int {
     })
 }
 
+/// Start collecting friend presence changes on the background session thread.
+///
+/// Call it once when your friends UI opens; after that
+/// `arcane_sdk_friend_events_json` hands you what changed. Calling it again is
+/// free. Nothing is collected until you do, so a game that never calls this
+/// pays nothing.
+///
+/// Returns `0` on success, or `-1` when not initialised — then readable with
+/// `arcane_sdk_last_error_json`. It never fails otherwise: a desktop app that
+/// predates the route retires collecting silently, which shows up as
+/// `"friend_events":"unavailable"` in `arcane_sdk_session_json`.
+#[no_mangle]
+pub extern "C" fn arcane_sdk_friends_subscribe() -> c_int {
+    guard(ARCANE_ERR_UNAVAILABLE, || {
+        let client = match lobby_client("subscribing to friend presence") {
+            Ok(client) => client,
+            Err(err) => {
+                store_error(&err);
+                return ARCANE_ERR_NOT_INITIALIZED;
+            }
+        };
+
+        client.friends().subscribe();
+        clear_error();
+        ARCANE_OK
+    })
+}
+
+/// Write the friend presence changes collected since the last call into `buf`,
+/// oldest first: `{"events":[…]}`, the same envelope as the lobby feed.
+///
+/// Each entry is `{"type":"presence","user_id","online","in_game",
+/// "playing_game_id","joinable","lobby_id"}`, or `{"type":"resync"}` when
+/// changes were lost before this client read them — re-read
+/// `arcane_sdk_friends_json` on one, nothing else is implied. `playing_game_id`
+/// and `lobby_id` are absent when the friend has none.
+///
+/// Reads memory only — the `arcane-session` thread does the asking, armed by
+/// `arcane_sdk_friends_subscribe`. Without that call this is always `[]`.
+///
+/// The queue is drained **only** once the JSON is safely in `buf`: a `-3` keeps
+/// every event so you can retry with a larger buffer.
+///
+/// Returns the bytes written, or `-1` when not initialised, `-2` / `-3` for the
+/// buffer.
+///
+/// # Safety
+///
+/// `buf` must be null or point to at least `len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn arcane_sdk_friend_events_json(buf: *mut c_char, len: usize) -> c_int {
+    guard(ARCANE_ERR_UNAVAILABLE, || {
+        let client = match lobby_client("arcane_sdk_friend_events_json") {
+            Ok(client) => client,
+            Err(err) => {
+                store_error(&err);
+                return ARCANE_ERR_NOT_INITIALIZED;
+            }
+        };
+
+        let (rendered, through) = client.friends().events_json();
+        let written = write_str(&rendered, buf, len);
+        if let (true, Some(through)) = (written >= 0, through) {
+            client.friends().discard(through);
+        }
+        written
+    })
+}
+
 /// Whether a client is currently initialised. Returns 1 or 0.
 #[no_mangle]
 pub extern "C" fn arcane_sdk_is_initialized() -> c_int {
@@ -1416,7 +1487,11 @@ pub unsafe extern "C" fn arcane_sdk_game_id(buf: *mut c_char, len: usize) -> c_i
     })
 }
 
-/// Write this machine's device fingerprint into `buf`.
+/// Write the device fingerprint into `buf` — this machine *and* this account.
+///
+/// Derived from the account key, not the hardware: the same machine reports a
+/// different value for a different signed-in account. Empty when DRM is off for
+/// the title and no fingerprint is cached yet.
 ///
 /// # Safety
 ///

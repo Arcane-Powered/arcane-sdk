@@ -118,6 +118,12 @@ namespace ArcanePowered.Native
         [DllImport(Lib, CallingConvention = Cdecl)]
         internal static extern int arcane_sdk_friend_request(byte[] user_id, byte[] err_buf, UIntPtr err_len);
 
+        [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_friends_subscribe();
+
+        [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_friend_events_json(byte[] buf, UIntPtr len);
+
         // --- Lobbies -------------------------------------------------------
 
         [DllImport(Lib, CallingConvention = Cdecl)]
