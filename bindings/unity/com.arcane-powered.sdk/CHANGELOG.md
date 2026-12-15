@@ -2,6 +2,21 @@
 
 This package tracks the version of the native SDK it wraps.
 
+## 0.19.1
+
+### Fixed
+
+- Live friend presence no longer stops after `Arcane.Refresh()`.
+- `Arcane.Friends.Subscribe()` starts collecting at once. It could wait for up
+  to a minute when it raced the SDK's background thread.
+- The Lobbies sample subscribes to presence once the SDK is initialised, and
+  handles the friends `ResyncRequested`.
+
+### Changed
+
+- C ABI: `arcane_sdk_friends_subscribe` returns `1` instead of `-1` before
+  init, like every other action.
+
 ## 0.19.0
 
 ### Added
@@ -9,7 +24,8 @@ This package tracks the version of the native SDK it wraps.
 - **Live friend presence.** Call `Arcane.Friends.Subscribe()` once and handle
   `PresenceChanged`: a friend who comes online, goes offline, starts or stops
   playing, or changes lobby is reported within about 5 seconds, on the main
-  thread. `ResyncRequested` means changes were lost: call `List` again.
+  thread. `ResyncRequested` means changes were lost: call `List` again, and
+  keep applying the events that follow.
   `PollEvents` drains the same queue by hand.
 - `ArcaneFriend.PlayingGameId`, the title a friend is in, whichever it is.
 - `ArcaneSessionInfo.FriendEvents`, the state of the presence feed.

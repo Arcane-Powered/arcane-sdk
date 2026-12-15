@@ -484,8 +484,16 @@ impl SessionInner {
         self.lock().stop
     }
 
-    fn wait(&self, timeout: Duration) -> bool {
+    /// Sleep until the deadline computed from the state, a wake-up or a stop.
+    ///
+    /// One guard covers the deadline and the wait: a feed armed in between
+    /// would otherwise notify nobody and wait for the next tick.
+    fn wait(&self, timeout: impl FnOnce(&State) -> Duration) -> bool {
         let state = self.lock();
+        if state.stop {
+            return true;
+        }
+        let timeout = timeout(&state);
         let (state, _) = self
             .wake
             .wait_timeout(state, timeout)
@@ -521,15 +529,9 @@ fn run(inner: Arc<SessionInner>) {
             next_friend_poll = inner.started.elapsed() + inner.friends.poll_period(tick);
         }
 
-        if inner.stopped() {
-            return;
-        }
-
-        let elapsed = inner.started.elapsed();
-        let deadline = {
-            let state = inner.lock();
+        let stopped = inner.wait(|state| {
             let mut deadline = inner
-                .next_window_deadline(&state)
+                .next_window_deadline(state)
                 .map_or(next_tick, |window| window.min(next_tick));
             if inner.p2p.armed() {
                 deadline = deadline.min(next_poll);
@@ -538,8 +540,10 @@ fn run(inner: Arc<SessionInner>) {
                 deadline = deadline.min(next_friend_poll);
             }
             deadline
-        };
-        if inner.wait(deadline.saturating_sub(elapsed).max(MIN_WAIT)) {
+                .saturating_sub(inner.started.elapsed())
+                .max(MIN_WAIT)
+        });
+        if stopped {
             return;
         }
     }

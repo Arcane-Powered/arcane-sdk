@@ -1356,18 +1356,18 @@ pub extern "C" fn arcane_sdk_net_is_open() -> c_int {
 /// free. Nothing is collected until you do, so a game that never calls this
 /// pays nothing.
 ///
-/// Returns `0` on success, or `-1` when not initialised — then readable with
+/// Returns `0` on success, or `1` when not initialised — then readable with
 /// `arcane_sdk_last_error_json`. It never fails otherwise: a desktop app that
 /// predates the route retires collecting silently, which shows up as
 /// `"friend_events":"unavailable"` in `arcane_sdk_session_json`.
 #[no_mangle]
 pub extern "C" fn arcane_sdk_friends_subscribe() -> c_int {
-    guard(ARCANE_ERR_UNAVAILABLE, || {
+    guard(ARCANE_ERR_ARGUMENT, || {
         let client = match lobby_client("subscribing to friend presence") {
             Ok(client) => client,
             Err(err) => {
                 store_error(&err);
-                return ARCANE_ERR_NOT_INITIALIZED;
+                return ARCANE_ERR_ARGUMENT;
             }
         };
 

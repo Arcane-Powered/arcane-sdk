@@ -214,7 +214,7 @@ int arcane_sdk_friends_json(char *buf, size_t len);
 // free. Nothing is collected until you do, so a game that never calls this
 // pays nothing.
 //
-// Returns `0` on success, or `-1` when not initialised — then readable with
+// Returns `0` on success, or `1` when not initialised — then readable with
 // `arcane_sdk_last_error_json`. It never fails otherwise: a desktop app that
 // predates the route retires collecting silently, which shows up as
 // `"friend_events":"unavailable"` in `arcane_sdk_session_json`.

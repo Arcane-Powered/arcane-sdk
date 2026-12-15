@@ -27,7 +27,7 @@ cargo install cbindgen --version 0.29.4 --locked
 
 Two conventions, by function kind. Both are in the header as named constants.
 
-**Actions** — `arcane_sdk_init`, `arcane_sdk_refresh`, `arcane_sdk_set_graphics`, `arcane_sdk_achievement_unlock`, `arcane_sdk_lobby_invite`, `arcane_sdk_lobby_leave`, `arcane_sdk_lobby_close`:
+**Actions** — `arcane_sdk_init`, `arcane_sdk_refresh`, `arcane_sdk_set_graphics`, `arcane_sdk_achievement_unlock`, `arcane_sdk_lobby_invite`, `arcane_sdk_lobby_leave`, `arcane_sdk_lobby_close`, `arcane_sdk_friends_subscribe`:
 
 | Return | Constant | Meaning |
 |--------|----------|---------|
@@ -232,7 +232,7 @@ if (arcane_sdk_friends_json(json, sizeof(json)) > 0) {
 
 `in_game` is `true` for a friend playing this title right now — the one named in `ARCANE_GAME_ID`. `playing_game_id` names whatever title they are in, or `null`, which is what tells "online" apart from "online but busy elsewhere". `stale` is `true` when the desktop app answered from its cache because it is offline; the list is still usable. A `-4` means the call failed — read `arcane_sdk_last_error_json` for the code.
 
-`arcane_sdk_friends_subscribe` arms the live presence feed and returns `0`, or `-1` when no client is initialised. It never blocks. After it, `arcane_sdk_friend_events_json` hands you what changed:
+`arcane_sdk_friends_subscribe` arms the live presence feed and returns `0`, or `1` when no client is initialised. It never blocks. After it, `arcane_sdk_friend_events_json` hands you what changed:
 
 ```c
 arcane_sdk_friends_subscribe();          /* once, when the panel opens */

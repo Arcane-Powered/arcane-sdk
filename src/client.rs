@@ -217,6 +217,7 @@ impl ArcaneClient {
         next.achievements = Arc::clone(&self.achievements);
         next.p2p = Arc::clone(&self.p2p);
         next.net = Arc::clone(&self.net);
+        next.friends = Arc::clone(&self.friends);
 
         let status = next.ownership.clone();
         *self = next;

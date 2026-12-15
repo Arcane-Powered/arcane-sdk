@@ -23,6 +23,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
     private readonly List<string> _log = new List<string>();
 
     private ArcaneLobby _lobby;
+    private bool _followingFriends;
     private string _joinCodeInput = string.Empty;
 
     private void OnEnable()
@@ -36,10 +37,24 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         Arcane.Lobbies.LobbyClosed += OnLobbyClosed;
         Arcane.Lobbies.ResyncRequested += OnResync;
 
-        // Presence is a separate opt-in: Subscribe arms it, and handling the
-        // event is what lets the runtime pump it for you.
+        // Presence is a separate opt-in: Subscribe arms it (see Update), and
+        // handling the events is what lets the runtime pump them for you.
         Arcane.Friends.PresenceChanged += OnPresenceChanged;
-        Arcane.Friends.Subscribe();
+        Arcane.Friends.ResyncRequested += OnFriendsResync;
+    }
+
+    private void Update()
+    {
+        // Subscribe does nothing before the SDK is initialised, which another
+        // script may do after this one is enabled.
+        if (_followingFriends != Arcane.IsInitialized)
+        {
+            _followingFriends = Arcane.IsInitialized;
+            if (_followingFriends)
+            {
+                Arcane.Friends.Subscribe();
+            }
+        }
     }
 
     private void OnDisable()
@@ -50,6 +65,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         Arcane.Lobbies.LobbyClosed -= OnLobbyClosed;
         Arcane.Lobbies.ResyncRequested -= OnResync;
         Arcane.Friends.PresenceChanged -= OnPresenceChanged;
+        Arcane.Friends.ResyncRequested -= OnFriendsResync;
     }
 
     private void Start()
@@ -177,6 +193,13 @@ public sealed class ArcaneLobbySample : MonoBehaviour
             Log("Joined " + lobby.LobbyId + " — connecting to " + Encoding.UTF8.GetString(lobby.HostPayload));
             ConnectTo(lobby.HostPayload);
         });
+    }
+
+    private void OnFriendsResync(ArcaneFriendEvent resync)
+    {
+        // Changes were lost. A game that shows a friends list re-reads it here
+        // with Arcane.Friends.ListAsync().
+        Log("Friends resync — re-read the friends list");
     }
 
     private void OnPresenceChanged(ArcaneFriendEvent presence)

@@ -196,7 +196,8 @@ namespace ArcanePowered
 
         /// <summary>Start collecting presence changes on the SDK's background thread.</summary>
         /// <remarks>
-        /// Call it once, when your friends UI opens. It never blocks and never
+        /// Call it once, when your friends UI opens and after <see cref="Arcane.Init"/>
+        /// succeeded: before that it does nothing. It never blocks and never
         /// throws: a desktop app that predates the route retires collecting
         /// silently, which shows up as <c>"unavailable"</c> in
         /// <see cref="ArcaneSessionInfo.FriendEvents"/>. Calling it again is free.
