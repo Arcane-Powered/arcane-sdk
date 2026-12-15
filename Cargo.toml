@@ -30,3 +30,8 @@ base64 = "0.22"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Cargo strips release builds by default, and the result has a misaligned string
+# table that recent macOS refuses to load ("mis-aligned LINKEDIT string pool").
+[profile.release]
+strip = "none"
