@@ -96,7 +96,7 @@ Everything hangs off the static `Arcane` class.
 | `Arcane.Refresh()`, `Shutdown()`, `Frame()`, `SetGraphics(…)` | Lifecycle |
 | `Arcane.Achievements` | `Unlock`, `List`, `IsUnlocked` |
 | `Arcane.Saves` | `List`, `Read`, `Write`, `Delete`, `Status`, `Flush` (+ `Try…` and `…Async`) — 32 MiB / 8 slots |
-| `Arcane.Friends` | `List`, with `Online`, `InGame`, `PlayingGameId`, `Joinable`, `LobbyId` and `Stale`; `SendRequest` / `SendRequestAsync`; `Subscribe` plus the `PresenceChanged` event for live presence |
+| `Arcane.Friends` | `List`, with `Online`, `InGame`, `PlayingGameId`, `Joinable`, `LobbyId` and `Stale`; `SendRequest` / `SendRequestAsync`; `Subscribe` once the SDK is initialised, then handle `PresenceChanged` for live presence and `ResyncRequested` to re-read `List` when changes were lost |
 | `Arcane.Lobbies` | `Create`, `Join`, `JoinByCode`, `Get`, `Invite`, `Leave`, `Close`, `PollEvents`, `LaunchJoinCode` |
 | `Arcane.LastError` | The last failure, for a debug overlay or a crash report |
 

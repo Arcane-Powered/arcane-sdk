@@ -102,7 +102,9 @@ The background thread asks the desktop app every 5 seconds, so a friend who come
   `poll_events()` **drains** the queue, so each change reaches exactly one caller. In Unity, handle `Arcane.Friends.PresenceChanged` and let the runtime pump it for you, or handle nothing and call `PollEvents()` yourself — not both.
 </Note>
 
-At most 256 changes are held. Past that the oldest are dropped and a `Resync` arrives in their place, which means one thing: re-read `list()`. The same happens to presence that has been sitting unread for more than five minutes, because "Ada came online" is worse than useless an hour after she left.
+At most 256 changes are held. Past that the oldest are dropped and a `Resync` arrives in their place, which means one thing: re-read `list()`. A `Resync` also arrives after the SDK could not reach the desktop app, which itself keeps each change for five minutes. A change already collected by the SDK does not expire: it waits for `poll_events()`.
+
+After a `Resync`, keep applying the events that follow it. Some may be older than the list you just read, so a friend can look wrong for a few seconds; the next poll, 5 seconds later, brings the change that puts it right.
 
 `session().friend_events` reports what the feed is doing — `off`, `active`, or `unavailable` when the desktop app predates the route (in which case the SDK stops asking, silently and for good, and `list()` keeps working).
 

@@ -1674,6 +1674,50 @@ fn friend_presence_is_live_once_subscribed_and_survives_a_desktop_restart() {
 }
 
 #[test]
+fn friend_presence_keeps_flowing_after_an_ownership_refresh() {
+    let stub = Stub::start_with(|request| {
+        if request.line.contains("/v1/health") {
+            HEALTHY
+        } else if request.line.contains("after=7 ") {
+            Reply {
+                status: "200 OK",
+                body: r#"{"events":[],"cursor":7,"dropped":false}"#,
+            }
+        } else if request.line.contains("/v1/friends/events") {
+            Reply {
+                status: "200 OK",
+                body: r#"{"events":[{"id":7,"type":"presence","user_id":"user-a","online":true,
+                    "playing_game_id":null,"joinable":false,"lobby_id":null}],
+                    "cursor":7,"dropped":false}"#,
+            }
+        } else {
+            DRM_OFF
+        }
+    });
+    std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
+
+    let mut client = ArcaneClient::init().expect("init");
+    client.refresh().expect("refresh");
+    client.friends().subscribe();
+    stub.wait_for("after=7 ", 1);
+    client.refresh().expect("second refresh");
+
+    assert_eq!(client.friends().poll_events().len(), 1);
+    assert_eq!(
+        client.session().friend_events,
+        arcane_sdk::PresencePollingState::Active
+    );
+}
+
+#[test]
+fn subscribing_through_the_c_abi_follows_the_action_return_convention() {
+    let _stub = friends_stub(FRIENDS);
+
+    arcane_sdk::ffi::arcane_sdk_shutdown();
+    assert_eq!(arcane_sdk::ffi::arcane_sdk_friends_subscribe(), 1);
+}
+
+#[test]
 fn a_desktop_without_the_presence_route_retires_the_feed_silently() {
     let stub = Stub::start_with(|request| {
         if request.line.contains("/v1/health") {
