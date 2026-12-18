@@ -138,6 +138,7 @@ bool FArcanePoweredModule::LoadSymbols()
 	ARCANE_LOAD_SYMBOL(ArcaneSavesStatusJson, "arcane_sdk_saves_status_json");
 	ARCANE_LOAD_SYMBOL(ArcaneSavesFlush, "arcane_sdk_saves_flush");
 	ARCANE_LOAD_SYMBOL(ArcaneLobbyCreate, "arcane_sdk_lobby_create");
+	ARCANE_LOAD_SYMBOL(ArcaneLobbyCreateJson, "arcane_sdk_lobby_create_json");
 	ARCANE_LOAD_SYMBOL(ArcaneLobbyJoinCode, "arcane_sdk_lobby_join_code");
 	ARCANE_LOAD_SYMBOL(ArcaneLobbyJoin, "arcane_sdk_lobby_join");
 	ARCANE_LOAD_SYMBOL(ArcaneLobbyGet, "arcane_sdk_lobby_get");

@@ -283,7 +283,7 @@ int arcane_sdk_lobby_close(const char *lobby_id, char *err_buf, size_t err_len);
 // `ARCANE_LOBBY_FRIENDS_AND_CODE` (2) or `ARCANE_LOBBY_PUBLIC` (3). `payload_b64` is your connection blob,
 // base64-encoded, at most 4096 raw bytes — null means no payload. The JSON is
 // `{"lobby_id","join_code","host_user_id","host_payload","members":[{"user_id",
-// "pseudo","payload"}],"max_players","metadata":{}}`, payloads base64.
+// "pseudo","payload"}],"max_players","metadata":{},"host_leave":"close"}`, payloads base64.
 //
 // One synchronous loopback call — never from the render loop. Returns the
 // bytes written, or `-1` when not initialised, `-2` on a bad argument or
@@ -304,11 +304,13 @@ int arcane_sdk_lobby_create(uint8_t max_players,
 // Open a lobby from a JSON options object and write it as JSON into `buf`.
 //
 // `options_json` is `{"max_players":4,"visibility":"public","payload":"<base64>",
-// "metadata":{"mode":"coop"}}` — `visibility` is `friends`, `code`,
-// `friends_and_code` or `public`; `payload` and `metadata` are optional. A
+// "metadata":{"mode":"coop"},"host_leave":"transfer"}` — `visibility` is `friends`,
+// `code`, `friends_and_code` or `public`; `payload`, `metadata` and `host_leave`
+// (`close`, the default, or `transfer`) are optional. A
 // `public` lobby is listed by `arcane_sdk_lobby_search` to every player who
 // owns the game. Same JSON out, return values and threading rules as
-// `arcane_sdk_lobby_create`, with `"metadata"` added.
+// `arcane_sdk_lobby_create`, with `"metadata"` and `"host_leave"` added: the lobby
+// JSON carries `"host_leave"` too, and `host_changed` events exist.
 //
 // # Safety
 //
@@ -318,12 +320,13 @@ int arcane_sdk_lobby_create_json(const char *options_json, char *buf, size_t len
 
 // Write the lobby events collected since the last call as JSON into `buf`, and
 // drop them:
-// `{"events":[{"type":"invite|member_joined|member_left|lobby_closed","lobby_id",…}]}`.
+// `{"events":[{"type":"invite|member_joined|member_left|host_changed|lobby_closed|lobby_updated","lobby_id",…}]}`.
 //
 // Reads memory only — the `arcane-session` thread does the polling, armed by
 // the first lobby call. Payloads are base64. `member_joined` carries
 // `user_id`, `pseudo` and `payload`; `invite` carries `join_code`,
-// `from_user_id` and `pseudo`; `member_left` carries `user_id`.
+// `from_user_id` and `pseudo`; `member_left` carries `user_id`; `host_changed`
+// carries `user_id`, the new host.
 //
 // The queue is drained **only** once the JSON is safely in `buf`: a `-3` keeps
 // every event so you can retry with a larger buffer.
@@ -331,7 +334,9 @@ int arcane_sdk_lobby_create_json(const char *options_json, char *buf, size_t len
 // # Safety
 //
 // `buf` must be null or point to at least `len` writable bytes.
-int arcane_sdk_lobby_events_json(char *buf, size_t len);
+
+int arcane_sdk_lobby_events_json(char *buf,
+                                 size_t len);
 
 // Read a lobby as Arcane knows it right now and write it as JSON into `buf`.
 //
@@ -391,7 +396,8 @@ int arcane_sdk_lobby_join_code(const char *join_code,
                                char *buf,
                                size_t len);
 
-// Leave a lobby. For the host this ends it — there is no host migration.
+// Leave a lobby. The host of a `close` lobby ends it; in a `transfer` lobby the
+// longest-standing member becomes host.
 //
 // Same return values as `arcane_sdk_lobby_invite`.
 //

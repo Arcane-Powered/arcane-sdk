@@ -33,7 +33,7 @@ use crate::client::ArcaneClient;
 use crate::error::{OwnershipStatus, SdkError};
 use crate::friends;
 use crate::net::{Channel, NetOptions, Peer, ReceiveInto};
-use crate::p2p::{self, LobbyOptions, LobbyQuery, Visibility};
+use crate::p2p::{self, HostLeave, LobbyOptions, LobbyQuery, Visibility};
 
 /// Action return codes.
 pub const ARCANE_OK: c_int = 0;
@@ -601,7 +601,7 @@ fn lobby_client(action: &str) -> Result<ArcaneClient, SdkError> {
 /// `ARCANE_LOBBY_FRIENDS_AND_CODE` (2) or `ARCANE_LOBBY_PUBLIC` (3). `payload_b64` is your connection blob,
 /// base64-encoded, at most 4096 raw bytes — null means no payload. The JSON is
 /// `{"lobby_id","join_code","host_user_id","host_payload","members":[{"user_id",
-/// "pseudo","payload"}],"max_players","metadata":{}}`, payloads base64.
+/// "pseudo","payload"}],"max_players","metadata":{},"host_leave":"close"}`, payloads base64.
 ///
 /// One synchronous loopback call — never from the render loop. Returns the
 /// bytes written, or `-1` when not initialised, `-2` on a bad argument or
@@ -652,6 +652,8 @@ struct CreateOptionsArg {
     payload: Option<String>,
     #[serde(default)]
     metadata: BTreeMap<String, String>,
+    #[serde(default)]
+    host_leave: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -670,6 +672,14 @@ struct SearchArg {
     has_free_slot: Option<bool>,
     #[serde(default)]
     limit: Option<u8>,
+}
+
+fn host_leave_name(name: Option<&str>) -> Option<HostLeave> {
+    match name {
+        None | Some("close") => Some(HostLeave::Close),
+        Some("transfer") => Some(HostLeave::Transfer),
+        _ => None,
+    }
 }
 
 fn visibility_name(name: &str) -> Option<Visibility> {
@@ -711,11 +721,13 @@ fn initialized_client(action: &str) -> Result<ArcaneClient, c_int> {
 /// Open a lobby from a JSON options object and write it as JSON into `buf`.
 ///
 /// `options_json` is `{"max_players":4,"visibility":"public","payload":"<base64>",
-/// "metadata":{"mode":"coop"}}` — `visibility` is `friends`, `code`,
-/// `friends_and_code` or `public`; `payload` and `metadata` are optional. A
+/// "metadata":{"mode":"coop"},"host_leave":"transfer"}` — `visibility` is `friends`,
+/// `code`, `friends_and_code` or `public`; `payload`, `metadata` and `host_leave`
+/// (`close`, the default, or `transfer`) are optional. A
 /// `public` lobby is listed by `arcane_sdk_lobby_search` to every player who
 /// owns the game. Same JSON out, return values and threading rules as
-/// `arcane_sdk_lobby_create`, with `"metadata"` added.
+/// `arcane_sdk_lobby_create`, with `"metadata"` and `"host_leave"` added: the lobby
+/// JSON carries `"host_leave"` too, and `host_changed` events exist.
 ///
 /// # Safety
 ///
@@ -733,6 +745,9 @@ pub unsafe extern "C" fn arcane_sdk_lobby_create_json(
         };
         let Some(visibility) = visibility_name(&options.visibility) else {
             return bad_json_argument("That is not an Arcane lobby visibility.");
+        };
+        let Some(host_leave) = host_leave_name(options.host_leave.as_deref()) else {
+            return bad_json_argument("That is not an Arcane host_leave setting.");
         };
         let Some(payload) = p2p::decode_payload_arg(options.payload.as_deref().unwrap_or_default())
         else {
@@ -754,6 +769,7 @@ pub unsafe extern "C" fn arcane_sdk_lobby_create_json(
                 visibility,
                 payload: &payload,
                 metadata: &metadata,
+                host_leave,
             }),
             buf,
             len,
@@ -999,7 +1015,8 @@ pub unsafe extern "C" fn arcane_sdk_lobby_invite(
     })
 }
 
-/// Leave a lobby. For the host this ends it — there is no host migration.
+/// Leave a lobby. The host of a `close` lobby ends it; in a `transfer` lobby the
+/// longest-standing member becomes host.
 ///
 /// Same return values as `arcane_sdk_lobby_invite`.
 ///
@@ -1115,12 +1132,13 @@ pub unsafe extern "C" fn arcane_sdk_launch_join_code(buf: *mut c_char, len: usiz
 
 /// Write the lobby events collected since the last call as JSON into `buf`, and
 /// drop them:
-/// `{"events":[{"type":"invite|member_joined|member_left|lobby_closed","lobby_id",…}]}`.
+/// `{"events":[{"type":"invite|member_joined|member_left|host_changed|lobby_closed|lobby_updated","lobby_id",…}]}`.
 ///
 /// Reads memory only — the `arcane-session` thread does the polling, armed by
 /// the first lobby call. Payloads are base64. `member_joined` carries
 /// `user_id`, `pseudo` and `payload`; `invite` carries `join_code`,
-/// `from_user_id` and `pseudo`; `member_left` carries `user_id`.
+/// `from_user_id` and `pseudo`; `member_left` carries `user_id`; `host_changed`
+/// carries `user_id`, the new host.
 ///
 /// The queue is drained **only** once the JSON is safely in `buf`: a `-3` keeps
 /// every event so you can retry with a larger buffer.
@@ -2006,6 +2024,22 @@ mod tests {
             assert_eq!(
                 arcane_sdk_lobby_create_json(
                     c"{\"max_players\":4,\"visibility\":\"public\",\"metadata\":{\"mode\":\"coop\"}}".as_ptr(),
+                    ptr,
+                    len
+                ),
+                ARCANE_ERR_NOT_INITIALIZED
+            );
+            assert_eq!(
+                arcane_sdk_lobby_create_json(
+                    c"{\"max_players\":4,\"visibility\":\"public\",\"host_leave\":\"promote\"}".as_ptr(),
+                    ptr,
+                    len
+                ),
+                ARCANE_ERR_BAD_BUFFER
+            );
+            assert_eq!(
+                arcane_sdk_lobby_create_json(
+                    c"{\"max_players\":4,\"visibility\":\"public\",\"host_leave\":\"transfer\"}".as_ptr(),
                     ptr,
                     len
                 ),

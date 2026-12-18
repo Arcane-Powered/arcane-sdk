@@ -2,7 +2,8 @@
 //!
 //! Arcane hosts the **lobby** — a host, its members, a capacity, a join code —
 //! and carries an opaque `payload` for each member. Your game keeps its own
-//! netcode, or uses the coop network ([`crate::Net`]); there is no host migration.
+//! netcode, or uses the coop network ([`crate::Net`]). When the host leaves, the
+//! lobby closes or passes to another member, as [`HostLeave`] says.
 //! What Arcane gives you is the part that is annoying to build yourself: a
 //! place for players to find each other — by friends, by code, or by
 //! [`P2p::search`] over the [`Visibility::Public`] lobbies of your game —
@@ -97,6 +98,39 @@ pub enum Visibility {
     Public,
 }
 
+/// What happens to a lobby when its host leaves, or when the host's play
+/// session ends.
+///
+/// Chosen once, at creation, in [`LobbyOptions::host_leave`]. Closing the lobby
+/// with [`P2p::close`] always ends it, whatever this says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HostLeave {
+    /// The lobby ends: every member gets [`LobbyEvent::LobbyClosed`]. The
+    /// default.
+    #[default]
+    Close,
+    /// The longest-standing member still in the game becomes host. The members
+    /// get [`LobbyEvent::MemberLeft`] for the old host, then
+    /// [`LobbyEvent::HostChanged`]. With nobody left, the lobby closes.
+    Transfer,
+}
+
+impl HostLeave {
+    /// Stable wire string: `"close"`, `"transfer"`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Close => "close",
+            Self::Transfer => "transfer",
+        }
+    }
+}
+
+impl std::fmt::Display for HostLeave {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 impl Visibility {
     /// Stable wire string: `"friends"`, `"code"`, `"friends_and_code"`,
     /// `"public"`.
@@ -142,6 +176,10 @@ pub struct Lobby {
     /// [`P2p::search`] filters on. Only the host changes it, with
     /// [`P2p::set_metadata`].
     pub metadata: BTreeMap<String, String>,
+    /// What happens when the host leaves. [`HostLeave::Close`] when Arcane
+    /// does not say, which is what a desktop app that predates the setting
+    /// does.
+    pub host_leave: HostLeave,
 }
 
 /// What [`P2p::create`] opens.
@@ -156,6 +194,9 @@ pub struct LobbyOptions<'a> {
     /// At most [`MAX_LOBBY_METADATA_PAIRS`] pairs, searchable on a
     /// [`Visibility::Public`] lobby.
     pub metadata: &'a [(&'a str, &'a str)],
+    /// What happens to the lobby when its host leaves. [`HostLeave::Close`]
+    /// by default.
+    pub host_leave: HostLeave,
 }
 
 /// What [`P2p::search`] looks for among the open [`Visibility::Public`]
@@ -230,11 +271,21 @@ pub enum LobbyEvent {
         pseudo: String,
         payload: Vec<u8>,
     },
-    /// Somebody left.
+    /// Somebody left. When it was the host of a [`HostLeave::Transfer`]
+    /// lobby, a [`HostChanged`](LobbyEvent::HostChanged) follows.
     MemberLeft { lobby_id: String, user_id: String },
-    /// The lobby is over: the host closed it or their play session expired.
-    /// There is no host migration — open a new lobby.
+    /// The lobby is over: the host closed it, or left or lost their play
+    /// session in a [`HostLeave::Close`] lobby, or left a
+    /// [`HostLeave::Transfer`] lobby with nobody behind. Open a new lobby.
     LobbyClosed { lobby_id: String },
+    /// The host left a [`HostLeave::Transfer`] lobby and `user_id` is the new
+    /// host — possibly this player. The old host's
+    /// [`MemberLeft`](LobbyEvent::MemberLeft) came first.
+    ///
+    /// The coop network ([`crate::Net`]) runs through the host, so it closes
+    /// with the reason `host_changed`: open it again on the same lobby. The
+    /// state of the match is the game's own business.
+    HostChanged { lobby_id: String, user_id: String },
     /// The host changed the lobby's metadata. `metadata` is the whole new
     /// set, not a difference.
     LobbyUpdated {
@@ -256,6 +307,7 @@ impl LobbyEvent {
             | Self::MemberJoined { lobby_id, .. }
             | Self::MemberLeft { lobby_id, .. }
             | Self::LobbyClosed { lobby_id }
+            | Self::HostChanged { lobby_id, .. }
             | Self::LobbyUpdated { lobby_id, .. } => Some(lobby_id),
             Self::Resync => None,
         }
@@ -523,6 +575,7 @@ impl<'a> P2p<'a> {
             visibility,
             payload,
             metadata: &[],
+            host_leave: HostLeave::Close,
         })
     }
 
@@ -533,13 +586,14 @@ impl<'a> P2p<'a> {
     /// [`P2p::search`] when the lobby is [`Visibility::Public`].
     ///
     /// ```no_run
-    /// # use arcane_sdk::{LobbyOptions, Visibility};
+    /// # use arcane_sdk::{HostLeave, LobbyOptions, Visibility};
     /// # let client = arcane_sdk::ArcaneClient::init()?;
     /// let lobby = client.p2p().create(LobbyOptions {
     ///     max_players: 4,
     ///     visibility: Visibility::Public,
     ///     payload: b"udp://203.0.113.7:7777",
     ///     metadata: &[("mode", "coop"), ("map", "crypt")],
+    ///     host_leave: HostLeave::Transfer,
     /// })?;
     /// # Ok::<(), arcane_sdk::SdkError>(())
     /// ```
@@ -558,6 +612,7 @@ impl<'a> P2p<'a> {
             "visibility": options.visibility.as_str(),
             "payload": encoded,
             "metadata": metadata,
+            "host_leave": options.host_leave.as_str(),
         });
         let wire: WireLobby = post_json(&self.lobbies_path(), Some(body), CALL_TIMEOUT)
             .map_err(DesktopCall::into_sdk_error)?;
@@ -749,8 +804,9 @@ impl<'a> P2p<'a> {
         Ok(())
     }
 
-    /// Leave a lobby. For the host this is the same as [`P2p::close`] on
-    /// Arcane's side: there is no host migration.
+    /// Leave a lobby. For the host of a [`HostLeave::Close`] lobby this is the
+    /// same as [`P2p::close`] on Arcane's side; in a [`HostLeave::Transfer`]
+    /// lobby the longest-standing member becomes host instead.
     ///
     /// # Errors
     ///
@@ -1056,6 +1112,8 @@ struct WireLobby {
     #[serde(default)]
     metadata: BTreeMap<String, String>,
     #[serde(default)]
+    host_leave: Option<String>,
+    #[serde(default)]
     members: Vec<WireMember>,
 }
 
@@ -1186,7 +1244,17 @@ fn map_lobby(wire: WireLobby) -> Result<Lobby, SdkError> {
             .collect::<Result<Vec<_>, SdkError>>()?,
         max_players: wire.max_players,
         metadata: wire.metadata,
+        host_leave: parse_host_leave(wire.host_leave.as_deref()),
     })
+}
+
+/// An absent or unknown setting reads as `close`, the behaviour of every
+/// desktop app that predates it.
+fn parse_host_leave(raw: Option<&str>) -> HostLeave {
+    match raw {
+        Some("transfer") => HostLeave::Transfer,
+        _ => HostLeave::Close,
+    }
 }
 
 /// An event whose payload the desktop app mangled is still delivered — there is
@@ -1222,6 +1290,10 @@ fn map_event(wire: WireEvent) -> Option<Incoming> {
             user_id: wire.user_id.unwrap_or_default(),
         },
         "lobby_closed" => LobbyEvent::LobbyClosed { lobby_id },
+        "host_changed" => LobbyEvent::HostChanged {
+            lobby_id,
+            user_id: wire.user_id.unwrap_or_default(),
+        },
         "lobby_updated" => LobbyEvent::LobbyUpdated {
             lobby_id,
             metadata: wire.metadata.unwrap_or_default(),
@@ -1295,6 +1367,7 @@ struct JsonLobby<'a> {
     members: Vec<JsonMember<'a>>,
     max_players: u8,
     metadata: &'a BTreeMap<String, String>,
+    host_leave: &'static str,
 }
 
 #[derive(Serialize)]
@@ -1347,6 +1420,10 @@ enum JsonEvent<'a> {
     LobbyClosed {
         lobby_id: &'a str,
     },
+    HostChanged {
+        lobby_id: &'a str,
+        user_id: &'a str,
+    },
     LobbyUpdated {
         lobby_id: &'a str,
         metadata: &'a BTreeMap<String, String>,
@@ -1371,6 +1448,7 @@ pub(crate) fn to_json(lobby: &Lobby) -> String {
             .collect(),
         max_players: lobby.max_players,
         metadata: &lobby.metadata,
+        host_leave: lobby.host_leave.as_str(),
     };
     serde_json::to_string(&rendered).unwrap_or_else(|_| r#"{"lobby_id":""}"#.to_string())
 }
@@ -1423,6 +1501,9 @@ fn render_events<'a>(events: impl Iterator<Item = &'a LobbyEvent>) -> String {
                     JsonEvent::MemberLeft { lobby_id, user_id }
                 }
                 LobbyEvent::LobbyClosed { lobby_id } => JsonEvent::LobbyClosed { lobby_id },
+                LobbyEvent::HostChanged { lobby_id, user_id } => {
+                    JsonEvent::HostChanged { lobby_id, user_id }
+                }
                 LobbyEvent::LobbyUpdated { lobby_id, metadata } => {
                     JsonEvent::LobbyUpdated { lobby_id, metadata }
                 }
@@ -1911,7 +1992,7 @@ mod tests {
 
         assert_eq!(
             rendered,
-            r#"{"lobby_id":"lobby-1","join_code":"K7P3QX","host_user_id":"user-host","host_payload":"dWRwOi8vMTAuMC4wLjE6Nzc3Nw==","members":[{"user_id":"user-host","pseudo":"Ada","payload":"dWRwOi8vMTAuMC4wLjE6Nzc3Nw=="},{"user_id":"user-b","pseudo":"Bo","payload":""}],"max_players":4,"metadata":{}}"#
+            r#"{"lobby_id":"lobby-1","join_code":"K7P3QX","host_user_id":"user-host","host_payload":"dWRwOi8vMTAuMC4wLjE6Nzc3Nw==","members":[{"user_id":"user-host","pseudo":"Ada","payload":"dWRwOi8vMTAuMC4wLjE6Nzc3Nw=="},{"user_id":"user-b","pseudo":"Bo","payload":""}],"max_players":4,"metadata":{},"host_leave":"close"}"#
         );
     }
 
@@ -2114,6 +2195,47 @@ mod tests {
         assert_eq!(rendered["lobbies"][0]["lobby_id"], "lobby-1");
         assert_eq!(rendered["lobbies"][0]["metadata"]["mode"], "coop");
         assert_eq!(rendered["lobbies"][0]["members"], 1);
+    }
+
+    #[test]
+    fn a_lobby_reads_its_host_leave_and_absent_means_close() {
+        assert_eq!(parse_lobby(LOBBY).host_leave, HostLeave::Close);
+        let lobby = parse_lobby(
+            r#"{"lobby_id":"lobby-1","host_user_id":"u","max_players":4,
+                "members":[],"host_leave":"transfer"}"#,
+        );
+        assert_eq!(lobby.host_leave, HostLeave::Transfer);
+        let lobby = parse_lobby(
+            r#"{"lobby_id":"lobby-1","host_user_id":"u","max_players":4,
+                "members":[],"host_leave":"something-new"}"#,
+        );
+        assert_eq!(lobby.host_leave, HostLeave::Close);
+
+        let rendered: serde_json::Value = serde_json::from_str(&to_json(&lobby)).expect("json");
+        assert_eq!(rendered["host_leave"], "close");
+        assert_eq!(HostLeave::default(), HostLeave::Close);
+        assert_eq!(HostLeave::Transfer.to_string(), "transfer");
+    }
+
+    #[test]
+    fn a_host_changed_event_names_the_new_host() {
+        let events = parse_events(
+            r#"{"events":[{"type":"host_changed","lobby_id":"lobby-1","user_id":"user-b"}]}"#,
+        );
+        assert_eq!(
+            events,
+            vec![LobbyEvent::HostChanged {
+                lobby_id: "lobby-1".into(),
+                user_id: "user-b".into(),
+            }]
+        );
+        assert_eq!(events[0].lobby_id(), Some("lobby-1"));
+
+        let rendered: serde_json::Value =
+            serde_json::from_str(&render_events(events.iter())).expect("json");
+        assert_eq!(rendered["events"][0]["type"], "host_changed");
+        assert_eq!(rendered["events"][0]["lobby_id"], "lobby-1");
+        assert_eq!(rendered["events"][0]["user_id"], "user-b");
     }
 
     #[test]

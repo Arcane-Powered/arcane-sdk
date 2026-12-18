@@ -2,6 +2,34 @@
 
 This package tracks the version of the native SDK it wraps.
 
+## 0.20.0
+
+### Added
+
+- The host leaves, transfer or close. `ArcaneLobbyOptions.HostLeave` takes
+  `ArcaneHostLeave.Close` (the default: the lobby ends when its host leaves) or
+  `ArcaneHostLeave.Transfer` (the longest-standing member still in the game
+  becomes host, and the lobby closes when nobody is left). `ArcaneLobby.HostLeave`
+  reads it back, and reads `Close` from a desktop app that does not send it.
+- `Arcane.Lobbies.HostChanged` (`ArcaneLobbyEventType.HostChanged`): the new host
+  is in `UserId`. The members get `MemberLeft` for the old host first.
+  `Close` always ends a lobby, whatever its setting.
+- The coop network goes through the host, so a host change closes it with the
+  reason `host_changed`. Open it again on the same lobby. The state of the match
+  is the game's own business.
+- C ABI: `arcane_sdk_lobby_create_json` takes `"host_leave"`; the lobby JSON
+  carries it, and the events JSON has `host_changed`. No new function.
+- Rust: `HostLeave`, `LobbyOptions::host_leave`, `Lobby::host_leave`,
+  `LobbyEvent::HostChanged`. JavaScript: `hostLeave` and the `host_changed`
+  event. Unreal: `HostLeave` and the `HostChanged` lobby event.
+
+### Changed
+
+- Breaking in Rust: `LobbyOptions` and `Lobby` gain a field and `LobbyEvent` a
+  variant, so struct literals and exhaustive matches need updating.
+  `create_lobby` is unchanged.
+- "There is no host migration" is no longer true. It still holds for the default.
+
 ## 0.19.2
 
 ### Fixed

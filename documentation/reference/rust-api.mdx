@@ -284,7 +284,7 @@ let joined = client.p2p().join_by_code("k7p3qx", my_endpoint)?;   // case-insens
 
 ### `create`, `set_metadata`, `search`
 
-`create` takes a `LobbyOptions` — `max_players`, `visibility`, `payload` and up to `MAX_LOBBY_METADATA_PAIRS` (16) `metadata` pairs — and is the only way to open a `Visibility::Public` lobby with metadata; `create_lobby` is `create` with no metadata. `set_metadata` replaces the whole set on a lobby this player hosts and sends the other members `LobbyUpdated`. `search` lists open public lobbies of this game, friends' first, every `LobbyQuery::filters` pair matched exactly, at most `MAX_LOBBY_SEARCH_RESULTS` (50).
+`create` takes a `LobbyOptions` — `max_players`, `visibility`, `payload` and up to `MAX_LOBBY_METADATA_PAIRS` (16) `metadata` pairs — and is the only way to open a `Visibility::Public` lobby with metadata; `create_lobby` is `create` with no metadata and `HostLeave::Close`. `host_leave` decides what happens when the host leaves: `Close` ends the lobby, `Transfer` hands it to the longest-standing member and sends `MemberLeft` then `HostChanged` (the coop network closes with the reason `host_changed`; open it again). `set_metadata` replaces the whole set on a lobby this player hosts and sends the other members `LobbyUpdated`. `search` lists open public lobbies of this game, friends' first, every `LobbyQuery::filters` pair matched exactly, at most `MAX_LOBBY_SEARCH_RESULTS` (50).
 
 Keys are 1–`MAX_LOBBY_METADATA_KEY_LEN` (32) characters of `a–z 0–9 _`, values at most `MAX_LOBBY_METADATA_VALUE_LEN` (128). Anything else is `invalid_argument` before any call.
 
@@ -303,7 +303,7 @@ The lobby as Arcane knows it right now — the answer to a `Resync`, or to any m
 
 ### `invite`, `leave`, `close`
 
-`invite` sends one friend an invitation: an `Invite` event if they are already playing this title, the code for their next launch otherwise. `leave` takes this player out; `close` ends a lobby this player hosts, and its members get `LobbyClosed`. There is no host migration.
+`invite` sends one friend an invitation: an `Invite` event if they are already playing this title, the code for their next launch otherwise. `leave` takes this player out; `close` ends a lobby this player hosts, and its members get `LobbyClosed`, whatever its `host_leave`. A host who calls `leave` ends a `Close` lobby and hands a `Transfer` lobby over.
 
 A `leave` or `close` that never reached Arcane leaves the player in the lobby, and the SDK with them: it stops treating the lobby as open only on success, or when Arcane says it is already gone (`lobby_not_found`, `lobby_closed`).
 
@@ -489,13 +489,18 @@ pub struct Lobby {
     pub members: Vec<LobbyMember>,
     pub max_players: u8,
     pub metadata: BTreeMap<String, String>,   // the host's searchable pairs
+    pub host_leave: HostLeave,                // Close when the desktop app does not say
 }
+
+#[derive(Default)]
+pub enum HostLeave { #[default] Close, Transfer }
 
 pub struct LobbyOptions<'a> {
     pub max_players: u8,
     pub visibility: Visibility,
     pub payload: &'a [u8],
     pub metadata: &'a [(&'a str, &'a str)],
+    pub host_leave: HostLeave,
 }
 
 pub struct LobbyQuery {
@@ -526,6 +531,7 @@ pub enum LobbyEvent {
     MemberJoined { lobby_id: String, user_id: String, pseudo: String, payload: Vec<u8> },
     MemberLeft   { lobby_id: String, user_id: String },
     LobbyClosed  { lobby_id: String },
+    HostChanged  { lobby_id: String, user_id: String },   // the host left a Transfer lobby
     LobbyUpdated { lobby_id: String, metadata: BTreeMap<String, String> },
     Resync,                            // events were dropped — re-read with get_lobby
 }

@@ -169,7 +169,11 @@ pub enum NetEvent {
     /// [`NetOptions::allow_relay`] on one side.
     RelayRefused { peer: u16, user_id: String },
     /// The desktop app closed the network: the play session ended, the lobby
-    /// closed, the app quit, or [`Net::close`] was called.
+    /// closed, the app quit, or [`Net::close`] was called. The reason is
+    /// `host_changed` when the lobby's host left and the lobby passed to
+    /// another member (see [`crate::HostLeave::Transfer`]): the network runs
+    /// through the host, so open it again on the same lobby. What became of the
+    /// match is the game's own business.
     Closed { reason: String },
 }
 
