@@ -44,13 +44,29 @@ namespace ArcanePowered
         /// <remarks>Raised on Unity's main thread, like <see cref="InviteReceived"/>.</remarks>
         public event Action<ArcaneLobbyEvent> MemberLeft;
 
-        /// <summary>The lobby is over — the host closed it or their session expired.</summary>
+        /// <summary>
+        /// The lobby is over: the host closed it, or left or lost their session in a
+        /// <see cref="ArcaneHostLeave.Close"/> lobby.
+        /// </summary>
         /// <remarks>Raised on Unity's main thread, like <see cref="InviteReceived"/>.</remarks>
         public event Action<ArcaneLobbyEvent> LobbyClosed;
 
         /// <summary>The host changed the lobby's metadata — read <see cref="ArcaneLobbyEvent.Metadata"/>.</summary>
         /// <remarks>Raised on Unity's main thread, like <see cref="InviteReceived"/>.</remarks>
         public event Action<ArcaneLobbyEvent> LobbyUpdated;
+
+        /// <summary>
+        /// The host left a <see cref="ArcaneHostLeave.Transfer"/> lobby —
+        /// <see cref="ArcaneLobbyEvent.UserId"/> is the new host, possibly this
+        /// player. <see cref="MemberLeft"/> for the old host was raised first.
+        /// </summary>
+        /// <remarks>
+        /// Raised on Unity's main thread, like <see cref="InviteReceived"/>. The coop
+        /// network runs through the host, so it closes with the reason
+        /// <c>host_changed</c>: open it again on the same lobby. The state of the
+        /// match is the game's own business.
+        /// </remarks>
+        public event Action<ArcaneLobbyEvent> HostChanged;
 
         /// <summary>
         /// Arcane dropped events before this client fetched them: re-read the
@@ -198,6 +214,8 @@ namespace ArcanePowered
 
             json.Append(",\"metadata\":");
             AppendObject(json, options.Metadata);
+            json.Append(",\"host_leave\":");
+            AppendString(json, options.HostLeave == ArcaneHostLeave.Transfer ? "transfer" : "close");
             json.Append('}');
 
             byte[] body = ArcaneBuffer.ToUtf8(json.ToString());
@@ -618,7 +636,9 @@ namespace ArcanePowered
 
         /// <summary>
         /// Leave a lobby, answering <see langword="false"/> instead of throwing.
-        /// For the host this ends it — there is no host migration.
+        /// The host of a <see cref="ArcaneHostLeave.Close"/> lobby ends it; in a
+        /// <see cref="ArcaneHostLeave.Transfer"/> lobby the longest-standing member
+        /// becomes host.
         /// </summary>
         public bool TryLeave(string lobbyId, out ArcaneError error)
         {
@@ -770,6 +790,9 @@ namespace ArcanePowered
                     break;
                 case ArcaneLobbyEventType.LobbyUpdated:
                     Raise(LobbyUpdated, lobbyEvent);
+                    break;
+                case ArcaneLobbyEventType.HostChanged:
+                    Raise(HostChanged, lobbyEvent);
                     break;
                 case ArcaneLobbyEventType.Resync:
                     Raise(ResyncRequested, lobbyEvent);

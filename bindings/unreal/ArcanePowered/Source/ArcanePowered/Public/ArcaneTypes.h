@@ -182,6 +182,16 @@ enum class EArcaneLobbyVisibility : uint8
 	Public = 3
 };
 
+/** What happens to a lobby when its host leaves, or their play session ends. CloseLobby always ends it. */
+UENUM(BlueprintType)
+enum class EArcaneHostLeave : uint8
+{
+	/** The lobby ends: every member gets LobbyClosed. The default. */
+	Close = 0,
+	/** The longest-standing member becomes host (MemberLeft, then HostChanged); LobbyClosed when nobody is left. */
+	Transfer = 1
+};
+
 USTRUCT(BlueprintType)
 struct ARCANEPOWERED_API FArcaneLobbyMember
 {
@@ -219,6 +229,10 @@ struct ARCANEPOWERED_API FArcaneLobby
 
 	UPROPERTY(BlueprintReadOnly, Category = "Arcane|Lobbies")
 	TArray<FArcaneLobbyMember> Members;
+
+	/** Close when the desktop app does not say. */
+	UPROPERTY(BlueprintReadOnly, Category = "Arcane|Lobbies")
+	EArcaneHostLeave HostLeave = EArcaneHostLeave::Close;
 };
 
 UENUM(BlueprintType)
@@ -230,7 +244,9 @@ enum class EArcaneLobbyEventType : uint8
 	MemberLeft,
 	LobbyClosed,
 	LobbyUpdated,
-	Resync
+	Resync,
+	/** The host left a Transfer lobby: UserId is the new host. The coop network closed with the reason host_changed; open it again on the same lobby. */
+	HostChanged
 };
 
 USTRUCT(BlueprintType)

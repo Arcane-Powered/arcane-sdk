@@ -116,6 +116,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Lobbies")
 	bool CreateLobby(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError);
 
+	/** Like CreateLobby, and says what happens when the host leaves. */
+	UFUNCTION(BlueprintCallable, Category = "Arcane|Lobbies")
+	bool CreateLobbyWithHostLeave(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, EArcaneHostLeave HostLeave, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError);
+
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Lobbies")
 	bool JoinLobbyByCode(const FString& JoinCode, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError);
 

@@ -16,7 +16,7 @@ use std::os::raw::{c_char, c_int};
 
 use arcane_sdk::ffi;
 use arcane_sdk::{
-    ArcaneClient, FriendEvent, LobbyEvent, LobbyOptions, LobbyQuery, OwnershipStatus, TrackingState, Visibility,
+    ArcaneClient, FriendEvent, HostLeave, LobbyEvent, LobbyOptions, LobbyQuery, OwnershipStatus, TrackingState, Visibility,
 };
 use tempfile::TempDir;
 
@@ -1530,6 +1530,7 @@ fn lobby_events_are_polled_with_a_cursor_and_delivered_once() {
                 status: "200 OK",
                 body: r#"{"events":[
                     {"id":"3","type":"member_left","lobby_id":"lobby-1","user_id":"user-b"},
+                    {"id":"5","type":"host_changed","lobby_id":"lobby-1","user_id":"user-c"},
                     {"id":"4","type":"lobby_closed","lobby_id":"lobby-1"}
                 ],"cursor":"c-2"}"#,
             }
@@ -1560,7 +1561,7 @@ fn lobby_events_are_polled_with_a_cursor_and_delivered_once() {
         "nothing has been polled yet"
     );
 
-    let collected = drain_events(&client, 4);
+    let collected = drain_events(&client, 5);
     stub.wait_for("after=c-2", 1);
 
     assert_eq!(
@@ -1581,6 +1582,10 @@ fn lobby_events_are_polled_with_a_cursor_and_delivered_once() {
             LobbyEvent::MemberLeft {
                 lobby_id: "lobby-1".into(),
                 user_id: "user-b".into(),
+            },
+            LobbyEvent::HostChanged {
+                lobby_id: "lobby-1".into(),
+                user_id: "user-c".into(),
             },
             LobbyEvent::LobbyClosed {
                 lobby_id: "lobby-1".into(),
@@ -2330,6 +2335,7 @@ fn a_public_lobby_is_created_with_its_metadata() {
             visibility: Visibility::Public,
             payload: HOST_PAYLOAD,
             metadata: &[("mode", "coop")],
+            host_leave: HostLeave::Transfer,
         })
         .expect("create");
 
@@ -2338,6 +2344,22 @@ fn a_public_lobby_is_created_with_its_metadata() {
     let body = created[0].json();
     assert_eq!(body["visibility"], "public");
     assert_eq!(body["metadata"]["mode"], "coop");
+    assert_eq!(body["host_leave"], "transfer");
+}
+
+#[test]
+fn create_lobby_asks_for_close_and_a_lobby_without_the_field_reads_as_close() {
+    let stub = public_lobby_stub(SEARCH, LOBBY);
+    let client = ArcaneClient::init().expect("init");
+
+    let lobby = client
+        .p2p()
+        .create_lobby(4, Visibility::FriendsAndCode, HOST_PAYLOAD)
+        .expect("create");
+
+    assert_eq!(lobby.host_leave, HostLeave::Close);
+    let created = stub.matching("/lobbies ");
+    assert_eq!(created[0].json()["host_leave"], "close");
 }
 
 #[test]

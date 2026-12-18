@@ -165,6 +165,42 @@ describe("lobbies", () => {
 		expect(calls.at(-1)?.params.payload).toBe(btoa("hi"));
 		expect(new TextDecoder().decode(lobby!.host_payload)).toBe("hi");
 		expect(lobby!.metadata).toEqual({});
+		expect(calls.at(-1)?.params.host_leave).toBe("close");
+		expect(lobby!.host_leave).toBe("close");
+	});
+
+	test("hostLeave goes out on create and comes back on the lobby", async () => {
+		const { self, parent, calls } = frame(
+			hello((method, params) =>
+				method === "p2p.create"
+					? { result: { lobby_id: "l1", host_leave: params.host_leave, members: [] } }
+					: null,
+			),
+		);
+		const arcane = await Arcane.init({ self, parent });
+		const lobby = await arcane.p2p.create({ maxPlayers: 4, visibility: "friends", payload: "hi", hostLeave: "transfer" });
+		expect(calls.at(-1)?.params.host_leave).toBe("transfer");
+		expect(lobby!.host_leave).toBe("transfer");
+	});
+
+	test("a host_changed event names the new host", async () => {
+		const { self, parent } = frame(
+			hello(() => ({
+				result: {
+					events: [
+						{ type: "member_left", lobby_id: "l1", user_id: "u1" },
+						{ type: "host_changed", lobby_id: "l1", user_id: "u2" },
+					],
+					cursor: 1,
+					dropped: false,
+				},
+			})),
+		);
+		const arcane = await Arcane.init({ self, parent });
+		expect(await arcane.p2p.pollEvents()).toEqual([
+			{ type: "member_left", lobby_id: "l1", user_id: "u1" },
+			{ type: "host_changed", lobby_id: "l1", user_id: "u2" },
+		]);
 	});
 
 	test("search sends metadata filters as meta.<key>", async () => {

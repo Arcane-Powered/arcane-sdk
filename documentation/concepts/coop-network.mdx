@@ -35,7 +35,7 @@ The network is a star around the lobby host. The host's game reaches every membe
 | Host | One member | `Peer::Index(n)`, the number from `PeerConnected` |
 | Host | Every member | `Peer::All` |
 
-A member's `Peer::All` reaches the host alone. To relay a member's message to the others, have the host send it on. There is no host migration: when the host leaves, the lobby and the network close.
+A member's `Peer::All` reaches the host alone. To relay a member's message to the others, have the host send it on. When the host leaves, the lobby closes with its network, or, for a lobby created with `HostLeave::Transfer`, passes to another member and the network closes with the reason `host_changed`: open it again on the same lobby. The state of the match is the game's own business.
 
 ## Two channels
 
@@ -56,7 +56,7 @@ A larger message is refused with `invalid_argument` before it leaves your game.
 | `Quality { peer, route, rtt_ms, loss_pct, jitter_ms, .. }` | The route changed, the round trip moved by more than 20 %, or loss crossed 2 % or 10 % |
 | `PeerDisconnected { peer, user_id, reason }` | The player left, the lobby closed, or every attempt to connect failed |
 | `RelayRefused { peer, user_id }` | No direct path, and the relay is refused on one side |
-| `Closed { reason }` | The network ended. Open it again to reconnect |
+| `Closed { reason }` | The network ended. Open it again to reconnect. The reason is `host_changed` when the lobby changed host: open it again on the same lobby |
 
 `route` is `Direct` or `Relayed`. A relayed link adds the relay's round trip, so show it to the player when latency matters.
 

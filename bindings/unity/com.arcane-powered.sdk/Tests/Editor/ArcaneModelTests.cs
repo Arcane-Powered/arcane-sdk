@@ -213,6 +213,31 @@ namespace ArcanePowered.Tests
         }
 
         [Test]
+        public void ReadsAHostChangedEvent()
+        {
+            ArcaneLobbyEvent changed = ArcaneLobbyEvent.FromJson(ArcaneJson.Parse(
+                "{\"type\":\"host_changed\",\"lobby_id\":\"lobby-1\",\"user_id\":\"user-b\"}"));
+
+            Assert.AreEqual(ArcaneLobbyEventType.HostChanged, changed.Type);
+            Assert.AreEqual("lobby-1", changed.LobbyId);
+            Assert.AreEqual("user-b", changed.UserId);
+        }
+
+        [Test]
+        public void ALobbyReadsItsHostLeaveAndAbsentMeansClose()
+        {
+            ArcaneLobby transfer = ArcaneLobby.FromJson(ArcaneJson.Parse(
+                "{\"lobby_id\":\"lobby-1\",\"host_user_id\":\"u\",\"members\":[],\"max_players\":4," +
+                "\"host_leave\":\"transfer\"}"));
+            ArcaneLobby unspecified = ArcaneLobby.FromJson(ArcaneJson.Parse(
+                "{\"lobby_id\":\"lobby-1\",\"host_user_id\":\"u\",\"members\":[],\"max_players\":4}"));
+
+            Assert.AreEqual(ArcaneHostLeave.Transfer, transfer.HostLeave);
+            Assert.AreEqual(ArcaneHostLeave.Close, unspecified.HostLeave);
+            Assert.AreEqual(ArcaneHostLeave.Close, new ArcaneLobbyOptions().HostLeave);
+        }
+
+        [Test]
         public void MapsTheNewLobbyErrorCodes()
         {
             Assert.AreEqual(ArcaneErrorCode.NotHost, ArcaneError.ParseCode("not_host"));

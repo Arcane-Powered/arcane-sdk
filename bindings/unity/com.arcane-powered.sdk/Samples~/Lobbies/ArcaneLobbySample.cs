@@ -35,6 +35,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         Arcane.Lobbies.MemberJoined += OnMemberJoined;
         Arcane.Lobbies.MemberLeft += OnMemberLeft;
         Arcane.Lobbies.LobbyClosed += OnLobbyClosed;
+        Arcane.Lobbies.HostChanged += OnHostChanged;
         Arcane.Lobbies.ResyncRequested += OnResync;
 
         // Presence is a separate opt-in: Subscribe arms it (see Update), and
@@ -63,6 +64,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         Arcane.Lobbies.MemberJoined -= OnMemberJoined;
         Arcane.Lobbies.MemberLeft -= OnMemberLeft;
         Arcane.Lobbies.LobbyClosed -= OnLobbyClosed;
+        Arcane.Lobbies.HostChanged -= OnHostChanged;
         Arcane.Lobbies.ResyncRequested -= OnResync;
         Arcane.Friends.PresenceChanged -= OnPresenceChanged;
         Arcane.Friends.ResyncRequested -= OnFriendsResync;
@@ -261,9 +263,18 @@ public sealed class ArcaneLobbySample : MonoBehaviour
 
     private void OnLobbyClosed(ArcaneLobbyEvent lobbyEvent)
     {
-        // There is no host migration: the lobby is over for everyone.
+        // The lobby is over for everyone: the host closed it, or left a lobby
+        // created with ArcaneHostLeave.Close (the default).
         Log("The lobby closed");
         _lobby = null;
+    }
+
+    private void OnHostChanged(ArcaneLobbyEvent lobbyEvent)
+    {
+        // Only lobbies created with ArcaneHostLeave.Transfer get here. The coop
+        // network went down with the old host: open it again on the same lobby.
+        Log(lobbyEvent.UserId + " is the host now");
+        Refresh();
     }
 
     private void OnResync(ArcaneLobbyEvent lobbyEvent)
