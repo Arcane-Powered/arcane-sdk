@@ -2,6 +2,16 @@
 
 This package tracks the version of the native SDK it wraps.
 
+## 0.20.1
+
+### Fixed
+
+- The coop network closes with the reason `host_changed` when the lobby changed
+  host, as documented. It said `desktop_closed`. It needs an Arcane desktop app
+  that gives the reason; with an older one, use `Arcane.Lobbies.HostChanged`.
+- The Lobbies sample no longer brings back a lobby the player left while it was
+  being read.
+
 ## 0.20.0
 
 ### Added

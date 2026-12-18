@@ -292,10 +292,12 @@ public sealed class ArcaneLobbySample : MonoBehaviour
             return;
         }
 
-        ArcaneLobby lobby = await Arcane.Lobbies.GetAsync(_lobby.LobbyId);
+        string lobbyId = _lobby.LobbyId;
+        ArcaneLobby lobby = await Arcane.Lobbies.GetAsync(lobbyId);
         Arcane.RunOnMainThread(() =>
         {
-            if (lobby != null)
+            // The player may have left, or joined another lobby, meanwhile.
+            if (lobby != null && _lobby != null && _lobby.LobbyId == lobbyId)
             {
                 _lobby = lobby;
             }

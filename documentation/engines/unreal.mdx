@@ -38,7 +38,9 @@ Every blocking loopback operation has a non-blocking `UBlueprintAsyncActionBase`
 - **Achievements**: `Unlock Achievement Async`, `List Achievements Async`
 - **Cloud Saves**: `Write Save String Async`, `Read Save String Async`, `List Saves Async` (32 MiB max / slot, 8 slots max)
 - **Friends**: `List Friends Async`
-- **P2P Lobbies**: `Create Lobby Async`, `Join Lobby By Code Async`, `Create Lobby With Host Leave` (`Close`, the default, or `Transfer`: the longest-standing member becomes host, with a `HostChanged` lobby event; the coop network closes with the reason `host_changed`, so open it again), plus `OnLobbyEvent` and `OnNetMessage` multicast delegates on `UArcaneSubsystem`.
+- **P2P Lobbies**: `Create Lobby Async`, `Join Lobby By Code Async`, plus `OnLobbyEvent` and `OnNetMessage` multicast delegates on `UArcaneSubsystem`.
+
+`Create Lobby With Host Leave` is **not** one of them: it blocks the calling thread for one request to the desktop app. It creates a lobby that says what happens when the host leaves: `Close`, the default, or `Transfer`, where the longest-standing member becomes host, with a `HostChanged` lobby event. The coop network then closes with the reason `host_changed`, so open it again. `Create Lobby Async` does not have the setting yet.
 
 ## Sample project
 
