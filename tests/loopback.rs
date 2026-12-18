@@ -2685,6 +2685,34 @@ fn the_coop_network_attaches_and_carries_both_channels() {
     assert_eq!(err.code(), "lobby_closed");
 }
 
+#[test]
+fn the_network_closes_with_the_reason_the_desktop_app_gives() {
+    use arcane_sdk::{NetEvent, NetOptions};
+
+    let fake = FakeNet::bind();
+    let _stub = net_stub(fake.opened());
+    let client = ArcaneClient::init().expect("init");
+    client
+        .net()
+        .open("lobby-1", NetOptions::default())
+        .expect("open");
+    let (mut tcp, _) = fake.tcp.accept().expect("accept");
+    read_net_frame(&mut tcp);
+
+    tcp.write_all(&net_frame(21, 0, br#"{"reason":"host_changed"}"#))
+        .expect("closed");
+    drop(tcp);
+
+    assert_eq!(
+        wait_for_net_event(&client),
+        NetEvent::Closed {
+            reason: "host_changed".into()
+        }
+    );
+    assert!(client.net().poll_events().is_empty(), "closed once");
+    assert!(!client.net().is_open());
+}
+
 fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

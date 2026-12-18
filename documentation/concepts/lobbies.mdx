@@ -81,7 +81,7 @@ Only a `Public` lobby is ever listed. The others are reachable through the host'
 A public lobby carries up to 16 metadata pairs — a mode, a map, a region — that players filter on. Keys are 1–32 characters of `a–z`, `0–9` and `_`; values are at most 128 characters, and the whole set is at most 2048 bytes as a JSON object (`MAX_LOBBY_METADATA_BYTES`).
 
 ```rust
-use arcane_sdk::{LobbyOptions, LobbyQuery, Visibility};
+use arcane_sdk::{HostLeave, LobbyOptions, LobbyQuery, Visibility};
 
 // Host
 let lobby = client.p2p().create(LobbyOptions {
@@ -89,6 +89,7 @@ let lobby = client.p2p().create(LobbyOptions {
     visibility: Visibility::Public,
     payload: my_endpoint(),
     metadata: &[("mode", "coop"), ("map", "harbor")],
+    host_leave: HostLeave::Close,
 })?;
 
 // Later, the host changes the map. The whole set is replaced; members get LobbyUpdated.

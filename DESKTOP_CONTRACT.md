@@ -736,6 +736,7 @@ version u8 (1) · kind u8 · peer u16 · length u32 · data[length]
 | 18 | `QUALITY` | desktop → game (TCP) | JSON `{ user_id, route, rtt_ms, loss_pct, jitter_ms }` |
 | 19 | `PEER_DISCONNECTED` | desktop → game (TCP) | JSON `{ user_id, reason }` |
 | 20 | `RELAY_REFUSED` | desktop → game (TCP) | JSON `{ user_id }` |
+| 21 | `CLOSED` | desktop → game (TCP) | JSON `{ reason }` |
 
 - The game connects to `tcp_port` and sends `HELLO` first; anything else, or a
   wrong key, and the desktop drops the connection. It sends `HELLO` to `udp_port`
@@ -750,7 +751,10 @@ version u8 (1) · kind u8 · peer u16 · length u32 · data[length]
   measured. `QUALITY` is sent only when the route changes, the round trip moves
   by more than 20 %, or loss crosses 2 % or 10 %.
 - The desktop closing the TCP connection is the end of the network; the SDK
-  reports it as a `closed` event.
+  reports it as a `closed` event. `CLOSED`, sent just before, gives that event its
+  reason: `host_changed`, `lobby_closed`, `session_ended`, `left`. Without it the
+  reason is `desktop_closed`, which is also what a desktop app older than this frame
+  gives on a host change: rely on the `host_changed` lobby event to cover both.
 
 ### How the SDK behaves
 

@@ -41,6 +41,7 @@ const KIND_PEER_CONNECTED: u8 = 17;
 const KIND_QUALITY: u8 = 18;
 const KIND_PEER_DISCONNECTED: u8 = 19;
 const KIND_RELAY_REFUSED: u8 = 20;
+const KIND_CLOSED: u8 = 21;
 const PEER_HOST: u16 = 0xFFFE;
 const PEER_ALL: u16 = 0xFFFF;
 
@@ -691,6 +692,14 @@ fn handle_frame(link: &Link, kind: u8, peer: u16, data: &[u8], channel: Channel)
     let Ok(body) = serde_json::from_slice::<WirePeer>(data) else {
         return;
     };
+    // The desktop app's last word before it closes the socket. An older one
+    // just closes it, which reads as `desktop_closed`.
+    if kind == KIND_CLOSED {
+        if !body.reason.is_empty() {
+            link.stop(&body.reason);
+        }
+        return;
+    }
     let route = body.route.unwrap_or(Route::Direct);
     let event = match kind {
         KIND_PEER_CONNECTED => NetEvent::PeerConnected {
