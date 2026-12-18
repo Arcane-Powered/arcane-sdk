@@ -20,7 +20,8 @@ This package tracks the version of the native SDK it wraps.
   `ArcaneHostLeave.Close` (the default: the lobby ends when its host leaves) or
   `ArcaneHostLeave.Transfer` (the longest-standing member still in the game
   becomes host, and the lobby closes when nobody is left). `ArcaneLobby.HostLeave`
-  reads it back, and reads `Close` from a desktop app that does not send it.
+  reads it back. Check it after creating: an older Arcane desktop app ignores
+  `Transfer`, answers `Close`, and the lobby ends with its host.
 - `Arcane.Lobbies.HostChanged` (`ArcaneLobbyEventType.HostChanged`): the new host
   is in `UserId`. The members get `MemberLeft` for the old host first.
   `Close` always ends a lobby, whatever its setting.

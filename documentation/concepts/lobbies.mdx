@@ -228,7 +228,11 @@ let lobby = client.p2p().create(LobbyOptions {
 # Ok::<(), arcane_sdk::SdkError>(())
 ```
 
-In a `Transfer` lobby the members get `MemberLeft` for the old host, **then** `HostChanged { lobby_id, user_id }` with the new host. The new host may be you: compare `user_id` with your own, and read the lobby again with `get_lobby` for its `join_code`. A desktop app that does not send `host_leave` reads as `Close`.
+In a `Transfer` lobby the members get `MemberLeft` for the old host, **then** `HostChanged { lobby_id, user_id }` with the new host. The new host may be you: compare `user_id` with your own, and read the lobby again with `get_lobby` for its `join_code`. A desktop app that does not send `host_leave` reads as `Close`: it ignored the setting, and the lobby ends with its host. Check `lobby.host_leave` after creating.
+
+<Warning>
+  **Use `Transfer` only when every player's build knows it.** A build made with an SDK older than 0.20.0 (for a browser game, a web SDK without `hostLeave`) sees the old host leave and never hears who took over, even when it is that player. If you cannot update them all, have those builds read the lobby again on `MemberLeft`: `host_user_id` names the new host.
+</Warning>
 
 <Warning>
   **The coop network closes on a host change.** It runs through the host, so when the host changes the network ends with `Closed { reason: "host_changed" }`. The game opens it again on the same lobby. What became of the match — its state, who simulates what — is the game's own business: Arcane does not carry it over.
