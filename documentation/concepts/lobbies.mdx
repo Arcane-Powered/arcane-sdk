@@ -174,7 +174,7 @@ for event in client.p2p().poll_events() {
 
 It arrives before the events of the same poll, so acting on it first and then applying the rest is correct. `LobbyEvent::lobby_id()` answers `None` for it — it is about every lobby you are in, not one.
 
-The polling behind it is **armed by your first call to `client.p2p()`** and not before — a game that never touches lobbies never pays for any of this. Once armed, the session thread asks the Arcane desktop app for events on every tick: every 5 seconds while you are in an open lobby, every 60 seconds otherwise. Heartbeats keep their own 60-second schedule regardless.
+The polling behind it is **armed by your first call to `client.p2p()`** and not before — a game that never touches lobbies never pays for any of this. Once armed, the session thread asks the Arcane desktop app for events every 5 seconds. Heartbeats keep their own 60-second schedule regardless.
 
 ```rust
 client.session().lobby_events;   // Off | Active | Unavailable

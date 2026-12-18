@@ -563,7 +563,9 @@ GET  /v1/games/{game_id}/launch-context   → 200 { "join_code": "K7P3QX" | null
 - The lobby ends when the host leaves, calls `DELETE`, or their play session (§8)
   expires. Members get a `lobby_closed` event; nothing is migrated.
 - `/lobbies/events` is the only polled route in the SDK, and only once the game has
-  called `p2p()` at least once. `cursor` is opaque: the first call omits `after`, and
+  called `p2p()` at least once. `cursor` and every event `id` are opaque **strings**
+  (the SDK also reads a number, which desktop apps sent until December 2026; SDKs up to
+  0.19.1 refuse the whole answer then): the first call omits `after`, and
   every later call sends back the `cursor` of the previous answer. The desktop app must
   deliver each event **once** for a given cursor chain; the SDK also drops an `id` it
   has already delivered, so a replay costs the game nothing.
@@ -592,7 +594,7 @@ GET  /v1/games/{game_id}/launch-context   → 200 { "join_code": "K7P3QX" | null
 | Situation | SDK behaviour |
 |---|---|
 | Game never calls `p2p()` | Nothing is polled and no lobby route is ever called. `session().lobby_events` is `off` |
-| `p2p()` called | The `arcane-session` thread polls `/lobbies/events` on every tick — every 5 s while the client is in an open lobby, 60 s otherwise. Heartbeats keep their own 60 s schedule |
+| `p2p()` called | The `arcane-session` thread polls `/lobbies/events` every 5 s. Heartbeats keep their own 60 s schedule |
 | Desktop older than these routes | Bare `404` on `/lobbies/events` disarms polling **silently** and for good: `session().lobby_events` becomes `unavailable` and nothing else is requested. The game-facing calls return `feature_unavailable` |
 | Desktop unreachable | `arcane_unavailable` on the game-facing calls; the poll records the failure and retries on the next tick |
 | `404 lobby_not_found` · `409 lobby_full` · `410 lobby_closed` · `403 not_friends` · `403 not_host` · `429 rate_limited` | The matching SDK code, with `lobby_id` or `join_code` in the error context |

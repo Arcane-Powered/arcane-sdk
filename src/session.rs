@@ -17,10 +17,9 @@
 //!
 //! The same thread carries lobby event polling, but only once the game has
 //! called [`crate::ArcaneClient::p2p`]: it then asks the desktop app for events
-//! on every tick, every 5 seconds while a lobby is open. Heartbeats keep their
-//! own 60-second schedule either way. See [`LobbyPollingState`]. Friend presence
-//! rides on it too, every 5 seconds once the game called
-//! [`crate::Friends::subscribe`].
+//! every 5 seconds. Heartbeats keep their own 60-second schedule either way.
+//! See [`LobbyPollingState`]. Friend presence rides on it too, every 5 seconds
+//! once the game called [`crate::Friends::subscribe`].
 //!
 //! Playtime is measured with [`Instant`], so it is immune to wall-clock changes.
 //! If the desktop app is never reachable, the session's playtime is lost — the

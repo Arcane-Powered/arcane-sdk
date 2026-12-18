@@ -347,9 +347,8 @@ impl ArcaneClient {
     /// loopback round trip — call them off the render thread.
     ///
     /// **Calling this arms lobby event polling** on the `arcane-session`
-    /// thread: from here on it asks the Arcane desktop app for events on every
-    /// tick, and every 5 seconds while this client is in an open lobby. A game
-    /// that never calls `p2p()` pays nothing for any of it.
+    /// thread: from here on it asks the Arcane desktop app for events every 5
+    /// seconds. A game that never calls `p2p()` pays nothing for any of it.
     ///
     /// ```no_run
     /// # use arcane_sdk::Visibility;

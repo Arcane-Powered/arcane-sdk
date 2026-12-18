@@ -74,7 +74,7 @@ client.p2p().poll_events();                        // what happened since last t
 # Ok::<(), arcane_sdk::SdkError>(())
 ```
 
-Calling `p2p()` is the one accessor with a side effect: it arms lobby event polling on the session thread, which then asks the Arcane desktop app for events on every tick — every 5 seconds while you are in an open lobby. A game that never calls it never polls. See [Lobbies](/concepts/lobbies).
+Calling `p2p()` is the one accessor with a side effect: it arms lobby event polling on the session thread, which then asks the Arcane desktop app for events every 5 seconds. A game that never calls it never polls. See [Lobbies](/concepts/lobbies).
 
 Cloning the client **shares** that session — it ends when the last clone is dropped, or on `shutdown()` — plus the achievement cache and the lobby state: events polled on one clone are drained by `poll_events()` on any of them. Full behaviour — sampling windows, the player's setting, what is lost offline — is in [Session](/concepts/session). Friends have nothing to share: the SDK caches no list, so `friends().list()` always asks the Arcane desktop app. See [Friends](/concepts/friends).
 

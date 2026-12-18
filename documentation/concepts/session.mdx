@@ -92,8 +92,8 @@ println!("{} · {}s", session.tracking, session.played_seconds);
 The session thread carries one more job, and only if you ask for it: polling the Arcane desktop app for [lobby events](/concepts/lobbies).
 
 - Nothing is polled until the game calls `client.p2p()` for the first time. That call arms it.
-- Once armed, the thread asks for events on **every tick**: every **5 seconds while this client is in an open lobby** — created or joined, and not yet left, closed, or ended by a `LobbyClosed` event — and every 60 seconds otherwise.
-- **Heartbeats keep their own 60-second schedule** either way. A faster lobby tick does not mean a faster heartbeat.
+- Once armed, the thread asks for events every **5 seconds**, whether or not the player is in a lobby: an invitation reaches someone who is in none.
+- **Heartbeats keep their own 60-second schedule** either way. Polling for events does not mean a faster heartbeat.
 - If the Arcane desktop app predates the lobby routes, polling stops silently and for good, and `session().lobby_events` reads `Unavailable`.
 
 ```rust

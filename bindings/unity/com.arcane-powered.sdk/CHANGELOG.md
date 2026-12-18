@@ -2,6 +2,18 @@
 
 This package tracks the version of the native SDK it wraps.
 
+## 0.19.2
+
+### Fixed
+
+- Lobby events reach the game: invitations, members who join or leave, closed
+  and updated lobbies. The SDK refused the answer of the Arcane desktop app,
+  which sent event ids as numbers.
+- An invitation reaches a player who is in no lobby yet within about 5 seconds,
+  instead of up to a minute.
+- "Join" in the launcher reaches a game that is already running, even when only
+  the join code is known. `LobbyId` is then empty: use `JoinCode`.
+
 ## 0.19.1
 
 ### Fixed

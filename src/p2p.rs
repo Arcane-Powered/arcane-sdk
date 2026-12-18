@@ -22,9 +22,8 @@
 //!
 //! [`P2p::poll_events`] drains a queue the `arcane-session` thread fills. That
 //! polling is **armed by the first call to [`crate::ArcaneClient::p2p`]** and
-//! costs a game that never touches lobbies exactly nothing. While the client is
-//! in an open lobby the thread polls every 5 seconds instead of every 60;
-//! heartbeats keep their own schedule either way.
+//! costs a game that never touches lobbies exactly nothing. From then on
+//! the thread polls every 5 seconds; heartbeats keep their own schedule.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +32,7 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use crate::desktop::{
@@ -45,9 +44,9 @@ use crate::session::SessionInner;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How fast the session thread polls lobby events while the client is in an
-/// open lobby, instead of the usual 60-second tick.
-pub(crate) const IN_LOBBY_POLL: Duration = Duration::from_secs(5);
+/// How often the session thread polls lobby events once armed. An invitation
+/// reaches players who are in no lobby yet, so it does not wait for one.
+pub(crate) const EVENT_POLL: Duration = Duration::from_secs(5);
 
 /// Longest `payload` the SDK will carry for one member, in bytes.
 pub const MAX_LOBBY_PAYLOAD_LEN: usize = 4096;
@@ -301,11 +300,10 @@ struct Shared {
     events: VecDeque<(u64, LobbyEvent)>,
     next_seq: u64,
     seen: VecDeque<String>,
-    lobbies: Vec<String>,
 }
 
 /// Everything the game and the `arcane-session` thread share about lobbies:
-/// the arming flag, the event queue, the cursor, and which lobbies are open.
+/// the arming flag, the event queue and the cursor.
 #[derive(Debug)]
 pub(crate) struct P2pState {
     armed: AtomicBool,
@@ -324,7 +322,6 @@ impl P2pState {
                 events: VecDeque::new(),
                 next_seq: 0,
                 seen: VecDeque::new(),
-                lobbies: Vec::new(),
             }),
             launch_code: Mutex::new(None),
             waker: Mutex::new(None),
@@ -377,28 +374,9 @@ impl P2pState {
         self.lock().polling
     }
 
-    /// The poll period for this tick: 5 seconds while a lobby is open, the
-    /// session tick otherwise, and never slower than the session tick.
+    /// The poll period: 5 seconds, and never slower than the session tick.
     pub(crate) fn poll_period(&self, tick: Duration) -> Duration {
-        if self.lock().lobbies.is_empty() {
-            tick
-        } else {
-            IN_LOBBY_POLL.min(tick)
-        }
-    }
-
-    fn enter(&self, lobby_id: &str) {
-        let mut shared = self.lock();
-        if !shared.lobbies.iter().any(|open| open == lobby_id) {
-            shared.lobbies.push(lobby_id.to_string());
-        }
-        drop(shared);
-        self.notify();
-    }
-
-    fn exit(&self, lobby_id: &str) {
-        self.lock().lobbies.retain(|open| open != lobby_id);
-        self.notify();
+        EVENT_POLL.min(tick)
     }
 
     fn take_events(&self) -> Vec<LobbyEvent> {
@@ -444,9 +422,6 @@ impl P2pState {
                     shared.seen.pop_front();
                 }
                 shared.seen.push_back(id.clone());
-            }
-            if let LobbyEvent::LobbyClosed { lobby_id } = &event {
-                shared.lobbies.retain(|open| open != lobby_id);
             }
             if shared.events.len() >= MAX_QUEUED_EVENTS {
                 shared.events.pop_front();
@@ -587,7 +562,7 @@ impl<'a> P2p<'a> {
         let wire: WireLobby = post_json(&self.lobbies_path(), Some(body), CALL_TIMEOUT)
             .map_err(DesktopCall::into_sdk_error)?;
 
-        self.entered(map_lobby(wire)?)
+        map_lobby(wire)
     }
 
     /// Join the lobby a six-character code points at.
@@ -615,7 +590,7 @@ impl<'a> P2p<'a> {
         )
         .map_err(|call| call.into_sdk_error().with_context("join_code", &code))?;
 
-        self.entered(map_lobby(wire)?)
+        map_lobby(wire)
     }
 
     /// Join a lobby by id — what an [`LobbyEvent::Invite`] carries, and what
@@ -640,7 +615,7 @@ impl<'a> P2p<'a> {
         )
         .map_err(|call| call.into_sdk_error().with_context("lobby_id", lobby_id))?;
 
-        self.entered(map_lobby(wire)?)
+        map_lobby(wire)
     }
 
     /// Read a lobby as Arcane knows it right now.
@@ -892,28 +867,9 @@ impl<'a> P2p<'a> {
         self.state.discard(through);
     }
 
-    /// Stop treating the lobby as open only once it really is: a call that
-    /// failed to reach Arcane leaves the player in it, and the faster poll with
-    /// them.
     fn left(&self, lobby_id: &str, sent: Result<WireOk, DesktopCall>) -> Result<(), SdkError> {
-        let Err(call) = sent else {
-            self.state.exit(lobby_id);
-            return Ok(());
-        };
-
-        let error = call.into_sdk_error().with_context("lobby_id", lobby_id);
-        if matches!(
-            error.error_code(),
-            ErrorCode::LobbyNotFound | ErrorCode::LobbyClosed
-        ) {
-            self.state.exit(lobby_id);
-        }
-        Err(error)
-    }
-
-    fn entered(&self, lobby: Lobby) -> Result<Lobby, SdkError> {
-        self.state.enter(&lobby.lobby_id);
-        Ok(lobby)
+        sent.map(|_| ())
+            .map_err(|call| call.into_sdk_error().with_context("lobby_id", lobby_id))
     }
 
     fn lobbies_path(&self) -> String {
@@ -1137,11 +1093,28 @@ struct WireMember {
     payload: Option<String>,
 }
 
+/// An id the SDK only ever compares or sends back. The contract makes it a
+/// string, but Arcane desktop apps up to December 2026 send a number.
+fn opaque_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Wire {
+        Text(String),
+        Number(u64),
+    }
+    Ok(
+        Option::<Wire>::deserialize(deserializer)?.map(|value| match value {
+            Wire::Text(text) => text,
+            Wire::Number(number) => number.to_string(),
+        }),
+    )
+}
+
 #[derive(Debug, Deserialize)]
 struct WireEvents {
     #[serde(default)]
     events: Vec<WireEvent>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "opaque_id")]
     cursor: Option<String>,
     /// Set when the desktop app's ring buffer evicted events this client never
     /// fetched.
@@ -1151,7 +1124,7 @@ struct WireEvents {
 
 #[derive(Debug, Deserialize)]
 struct WireEvent {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "opaque_id")]
     id: Option<String>,
     #[serde(rename = "type", default)]
     kind: String,
@@ -1220,7 +1193,13 @@ fn map_lobby(wire: WireLobby) -> Result<Lobby, SdkError> {
 /// no caller to hand an error to on the session thread — with an empty payload.
 fn map_event(wire: WireEvent) -> Option<Incoming> {
     let lobby_id = wire.lobby_id;
-    if lobby_id.is_empty() {
+    // "Join" in the launcher while the game runs may only know the code.
+    let invite_by_code = wire.kind == "invite"
+        && wire
+            .join_code
+            .as_deref()
+            .is_some_and(|code| !code.trim().is_empty());
+    if lobby_id.is_empty() && !invite_by_code {
         return None;
     }
     let payload = || decode_payload(wire.payload.as_deref(), "payload").unwrap_or_default();
@@ -1617,6 +1596,38 @@ mod tests {
     }
 
     #[test]
+    fn ids_and_cursors_sent_as_numbers_are_read() {
+        let raw = r#"{"events":[{"id":7,"type":"member_left","lobby_id":"lobby-1",
+            "user_id":"user-b"}],"cursor":7,"dropped":false}"#;
+        let wire: WireEvents = serde_json::from_str(raw).expect("wire events");
+        assert_eq!(wire.cursor.as_deref(), Some("7"));
+        assert_eq!(parse_incoming(raw)[0].id.as_deref(), Some("7"));
+
+        let empty: WireEvents =
+            serde_json::from_str(r#"{"events":[],"cursor":0}"#).expect("wire events");
+        assert_eq!(empty.cursor.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn an_invite_may_carry_a_code_and_no_lobby_id() {
+        let events = parse_events(
+            r#"{"events":[
+                {"id":"1","type":"invite","lobby_id":"","join_code":"K7P3QX"},
+                {"id":"2","type":"invite","lobby_id":""}
+            ]}"#,
+        );
+        assert_eq!(
+            events,
+            vec![LobbyEvent::Invite {
+                lobby_id: String::new(),
+                join_code: Some("K7P3QX".into()),
+                from_user_id: String::new(),
+                pseudo: String::new(),
+            }]
+        );
+    }
+
+    #[test]
     fn every_event_type_maps_and_unknown_ones_are_skipped() {
         let events = parse_events(
             r#"{"events":[
@@ -1725,43 +1736,14 @@ mod tests {
     }
 
     #[test]
-    fn the_poll_period_drops_to_five_seconds_inside_a_lobby() {
+    fn events_are_polled_every_five_seconds_in_a_lobby_or_not() {
         let state = state();
-        let tick = Duration::from_secs(60);
-        assert_eq!(state.poll_period(tick), tick);
-
-        state.enter("lobby-1");
-        assert_eq!(state.poll_period(tick), IN_LOBBY_POLL);
+        assert_eq!(state.poll_period(Duration::from_secs(60)), EVENT_POLL);
         assert_eq!(
             state.poll_period(Duration::from_millis(50)),
             Duration::from_millis(50),
             "the poll never runs slower than the session tick"
         );
-
-        state.exit("lobby-1");
-        assert_eq!(state.poll_period(tick), tick);
-    }
-
-    #[test]
-    fn a_closed_lobby_event_clears_the_in_lobby_state() {
-        let state = state();
-        state.enter("lobby-1");
-        state.enter("lobby-2");
-
-        state.ingest(
-            queued(vec![LobbyEvent::LobbyClosed {
-                lobby_id: "lobby-1".into(),
-            }]),
-            Some("c-2".into()),
-        );
-
-        assert_eq!(state.poll_period(Duration::from_secs(60)), IN_LOBBY_POLL);
-        state.exit("lobby-2");
-        assert_eq!(
-            state.poll_period(Duration::from_secs(60)),
-            Duration::from_secs(60)
-        );
-        assert_eq!(state.lock().cursor.as_deref(), Some("c-2"));
     }
 
     #[test]
