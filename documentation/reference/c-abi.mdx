@@ -120,7 +120,7 @@ int arcane_sdk_lobby_close(const char *lobby_id, char *err_buf, size_t err_len);
 
 Invite one friend to a [lobby](/concepts/lobbies), leave one, or close one you host. Each is one synchronous loopback call — never from the render loop. Returns `1` on a null / non-UTF-8 id or before init, `2` on an SDK error written to `err_buf`: `not_friends`, `lobby_not_found`, `lobby_closed`, `invalid_argument` for a malformed id (raised before any call).
 
-`close` ends the lobby for everyone; its members get a `lobby_closed` event. There is no host migration.
+`close` ends the lobby for everyone, whatever its `host_leave` setting; its members get a `lobby_closed` event. `leave` by the host of a `host_leave: "transfer"` lobby hands it to the longest-standing member instead (`member_left`, then `host_changed`); the default, `close`, ends it.
 
 ### `arcane_sdk_friend_request`
 
@@ -182,7 +182,7 @@ int  arcane_sdk_launch_join_code(char *buf, size_t len);
 int  arcane_sdk_lobby_events_json(char *buf, size_t len);
 ```
 
-`ARCANE_LOBBY_PUBLIC` (`3`) joins the three other visibilities. `arcane_sdk_lobby_create_json`, `arcane_sdk_lobby_set_metadata` and `arcane_sdk_lobby_search` take a JSON object and write JSON — see [Lobbies](/concepts/lobbies#in-c) for both shapes.
+`ARCANE_LOBBY_PUBLIC` (`3`) joins the three other visibilities. `arcane_sdk_lobby_create_json`, `arcane_sdk_lobby_set_metadata` and `arcane_sdk_lobby_search` take a JSON object and write JSON — see [Lobbies](/concepts/lobbies#in-c) for both shapes. `arcane_sdk_lobby_create_json` also takes `"host_leave"`: `"close"` (the default) or `"transfer"`; any other value is a bad argument, and every lobby JSON carries the setting.
 
 No call ever unwinds into the engine: a panic inside the SDK is caught at the C boundary, recorded as an `internal` error readable with `arcane_sdk_last_error_json`, and the call returns its usual failure value.
 
@@ -257,7 +257,7 @@ Like the lobby feed it reads memory only and **drains the queue only once the JS
 char json[8192];
 int n = arcane_sdk_lobby_create(4, ARCANE_LOBBY_FRIENDS_AND_CODE, "dWRwOi8v...", json, sizeof(json));
 /* {"lobby_id":"…","join_code":"K7P3QX","host_user_id":"…","host_payload":"…",
-    "members":[{"user_id":"…","pseudo":"…","payload":"…"}],"max_players":4,"metadata":{}} */
+    "members":[{"user_id":"…","pseudo":"…","payload":"…"}],"max_players":4,"metadata":{},"host_leave":"close"} */
 ```
 
 `visibility` is `ARCANE_LOBBY_FRIENDS` (`0`), `ARCANE_LOBBY_CODE` (`1`) `ARCANE_LOBBY_FRIENDS_AND_CODE` (`2`) or `ARCANE_LOBBY_PUBLIC` (`3`). `payload_b64` is your connection blob **already base64-encoded**, at most 4096 raw bytes — a null pointer means no payload. Payloads come back base64 too; Arcane never reads them. `join_code` is `null` for a friends-only lobby and for a member who is not the host.
@@ -281,7 +281,7 @@ if (arcane_sdk_lobby_events_json(json, sizeof(json)) > 0) {
 }
 ```
 
-`arcane_sdk_lobby_events_json` reads memory only — the `arcane-session` thread does the polling, armed by the first lobby call — and **drains the queue only once the JSON is safely in your buffer**. A `-3` leaves every event queued, so retry with a bigger buffer and lose nothing. Event objects carry `type` first, then `lobby_id`, then the fields of that type: `invite` has `join_code`, `from_user_id`, `pseudo`; `member_joined` has `user_id`, `pseudo`, `payload`; `member_left` has `user_id`; `lobby_closed` has nothing more; `lobby_updated` has `metadata`, the whole new set. A `{"type":"resync"}` event has no `lobby_id` at all: Arcane dropped events before this client fetched them, so re-read the lobbies you are in with `arcane_sdk_lobby_get`.
+`arcane_sdk_lobby_events_json` reads memory only — the `arcane-session` thread does the polling, armed by the first lobby call — and **drains the queue only once the JSON is safely in your buffer**. A `-3` leaves every event queued, so retry with a bigger buffer and lose nothing. Event objects carry `type` first, then `lobby_id`, then the fields of that type: `invite` has `join_code`, `from_user_id`, `pseudo`; `member_joined` has `user_id`, `pseudo`, `payload`; `member_left` has `user_id`; `host_changed` has `user_id`, the new host (the old host's `member_left` came first, and the coop network closed with the reason `host_changed`: open it again); `lobby_closed` has nothing more; `lobby_updated` has `metadata`, the whole new set. A `{"type":"resync"}` event has no `lobby_id` at all: Arcane dropped events before this client fetched them, so re-read the lobbies you are in with `arcane_sdk_lobby_get`.
 
 ### Coop network
 

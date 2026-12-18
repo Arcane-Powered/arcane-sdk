@@ -514,9 +514,10 @@ old) maps to `feature_unavailable`.
 ```
 POST /v1/games/{game_id}/lobbies
 { "max_players": 4, "visibility": "friends" | "code" | "friends_and_code" | "public", "payload": "<base64 ≤ 4 KiB>",
-  "metadata": { "mode": "coop" } }
+  "metadata": { "mode": "coop" }, "host_leave": "close" | "transfer" }
 → 200 { "lobby_id", "join_code": "K7P3QX" | null, "host_user_id", "host_payload", "visibility", "max_players",
-         "members": [ { "user_id", "pseudo", "payload" } ], "metadata": { … }, "expires_at" }
+         "members": [ { "user_id", "pseudo", "payload" } ], "metadata": { … }, "host_leave": "close" | "transfer",
+         "expires_at" }
 
 POST /v1/games/{game_id}/lobbies/join       { "join_code": "K7P3QX", "payload": "…" }   → 200 same lobby object
 POST /v1/games/{game_id}/lobbies/{id}/join  { "payload": "…" }                          → 200 same lobby object
@@ -535,7 +536,7 @@ GET  /v1/games/{game_id}/lobbies/search?has_free_slot=true&limit=20&meta.mode=co
 → 403 not_owned · 429 rate_limited { "retry_after_seconds" }
 
 GET  /v1/games/{game_id}/lobbies/events?after={cursor}
-→ 200 { "events": [ { "id": "…", "type": "invite" | "member_joined" | "member_left" | "lobby_closed" | "lobby_updated",
+→ 200 { "events": [ { "id": "…", "type": "invite" | "member_joined" | "member_left" | "host_changed" | "lobby_closed" | "lobby_updated",
          "lobby_id", "join_code": "…|null", "from_user_id": "…|null", "user_id": "…|null",
          "pseudo": "…|null", "payload": "…|null", "metadata": { … }? } ], "cursor": "…", "dropped": false }
 
@@ -544,7 +545,7 @@ GET  /v1/games/{game_id}/launch-context   → 200 { "join_code": "K7P3QX" | null
 
 - The lobby itself is the **meeting point only**: game traffic is the game's own
   netcode, or the coop network of §13, which brings the transport, NAT traversal and
-  relay. There is no host migration.
+  relay. Whether the lobby survives its host is the `host_leave` setting below.
   Only a `public` lobby is listed, by `/lobbies/search`, and only to accounts that own
   the game. The lobby carries who is in it and one opaque blob per member.
 - `payload` is that blob — an address, a ticket from the game's netcode, whatever it
@@ -560,8 +561,21 @@ GET  /v1/games/{game_id}/launch-context   → 200 { "join_code": "K7P3QX" | null
 - `{id}` and `to_user_id` are interpolated raw, and the SDK validates them as
   `^[A-Za-z0-9-]{1,64}$` first, so a malformed id never leaves the process
   (`invalid_argument`).
-- The lobby ends when the host leaves, calls `DELETE`, or their play session (§8)
-  expires. Members get a `lobby_closed` event; nothing is migrated.
+- `host_leave` (create body, optional) is `"close"` or `"transfer"`; absent means
+  `"close"`. **Every lobby object carries it**; an app that does not know the field
+  omits it, and the SDK reads that as `"close"`, as it reads any value it does not know.
+  - `close`: the lobby ends when the host calls `leave`, or their play session (§8)
+    expires. Members get a `lobby_closed` event. This is the default and the behaviour
+    of every desktop app that predates the setting.
+  - `transfer`: when the host calls `leave`, or their play session ends, the
+    **longest-standing member still in the game** becomes host. The members get
+    `member_left` for the old host **first**, then `host_changed` with `lobby_id` and
+    `user_id` (the new host). With nobody left, the lobby closes (`lobby_closed`).
+  - `DELETE` always closes the lobby, whatever `host_leave` says.
+  - The coop network (§13) goes through the host, so a host change closes it with the
+    reason `host_changed` (a `closed` network event). The game opens it again on the same
+    lobby. The state of the match is the game's own business: neither the desktop app
+    nor Arcane carries it over.
 - `/lobbies/events` is the only polled route in the SDK, and only once the game has
   called `p2p()` at least once. `cursor` and every event `id` are opaque **strings**
   (the SDK also reads a number, which desktop apps sent until December 2026; SDKs up to
@@ -702,8 +716,8 @@ POST /v1/games/{game_id}/net/close  → 200 { "ok": true }
 ```
 
 One network per game: opening again replaces the previous one. The desktop also
-closes it when the play session ends, when the host leaves and when the lobby
-closes.
+closes it when the play session ends, when the host leaves (reason `host_changed` when
+the lobby passes to another member, §11) and when the lobby closes.
 
 ### Frames
 

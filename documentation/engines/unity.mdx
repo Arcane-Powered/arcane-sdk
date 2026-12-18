@@ -140,8 +140,15 @@ ArcaneLobby lobby = Arcane.Lobbies.Create(4, ArcaneLobbyVisibility.FriendsAndCod
 ShowJoinCode(lobby.JoinCode);                      // null for a friends-only lobby
 
 Arcane.Lobbies.MemberJoined    += e => ConnectTo(e.Payload);
-Arcane.Lobbies.LobbyClosed     += e => ReturnToMenu();       // there is no host migration
+Arcane.Lobbies.LobbyClosed     += e => ReturnToMenu();       // the host closed it, or left a Close lobby
 Arcane.Lobbies.ResyncRequested += e => Refresh();            // ask, don't replay
+```
+
+By default a lobby ends when its host leaves. Create it with `HostLeave = ArcaneHostLeave.Transfer` and the longest-standing member becomes host instead: the members get `MemberLeft` for the old host, then `HostChanged` with the new host in `e.UserId`. `Close` always ends a lobby. The coop network goes through the host, so it closes with the reason `host_changed` when the host changes: open it again on the same lobby. The state of the match is your game's business.
+
+```csharp
+Arcane.Lobbies.Create(new ArcaneLobbyOptions { MaxPlayers = 4, HostLeave = ArcaneHostLeave.Transfer });
+Arcane.Lobbies.HostChanged += e => { if (e.UserId == myUserId) BecomeHost(); };
 ```
 
 Those events are raised on the main thread by the runtime's pump. If you turn the pump off, call `Arcane.Lobbies.PollEvents()` yourself instead — it drains the same queue, so use one or the other.

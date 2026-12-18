@@ -59,7 +59,7 @@ match ArcaneClient::init() {
 | `lobby_full` | The lobby already holds `max_players` | Offer another lobby, or host one. A retry only helps once somebody leaves | no |
 | `not_host` | A lobby member who is not the host tried to change its metadata | Only the host calls `set_metadata` | no |
 | `rate_limited` | Too many lobby searches in a short time | Wait a few seconds and search again; refresh a browser every few seconds, not every frame | yes |
-| `lobby_closed` | The host closed the lobby, or their play session expired | There is no host migration — open a new lobby | no |
+| `lobby_closed` | The host closed the lobby, or their play session expired | Open a new lobby. A lobby created with `host_leave: transfer` passes to another member instead of closing when its host leaves | no |
 | `not_friends` | The lobby is open to the host's friends and this account is not one of them | Ask the host for a join code, or become friends on Arcane first | no |
 | `user_not_found` | A [friend request](/concepts/friends) went to an id no Arcane account has | Pass an id Arcane gave you, such as a lobby member's `user_id` | no |
 | `already_friends` | A friend request went to a friend, or a request between you is already pending | Check `friends().list()` before offering to add someone | no |

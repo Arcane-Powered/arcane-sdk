@@ -5,6 +5,7 @@
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 
 namespace
 {
@@ -580,6 +581,9 @@ bool UArcaneSubsystem::ParseLobbyJson(const FString& JsonStr, FArcaneLobby& OutL
 	{
 		OutLobby.MaxPlayers = static_cast<int32>(MaxPlayers);
 	}
+	FString HostLeave;
+	Root->TryGetStringField(TEXT("host_leave"), HostLeave);
+	OutLobby.HostLeave = HostLeave == TEXT("transfer") ? EArcaneHostLeave::Transfer : EArcaneHostLeave::Close;
 	const TArray<TSharedPtr<FJsonValue>>* Members = nullptr;
 	if (Root->TryGetArrayField(TEXT("members"), Members))
 	{
@@ -608,6 +612,37 @@ bool UArcaneSubsystem::CreateLobby(int32 MaxPlayers, EArcaneLobbyVisibility Visi
 		static_cast<uint8>(FMath::Clamp(MaxPlayers, 2, 255)),
 		static_cast<int32>(Visibility),
 		PayloadPtr,
+		Buf.GetData(),
+		static_cast<size_t>(Buf.Num()));
+	if (Rc >= 0 && ParseLobbyJson(UTF8_TO_TCHAR(Buf.GetData()), OutLobby))
+	{
+		OutError = FArcaneError::Ok();
+		return true;
+	}
+	OutError = ReadLastNativeError();
+	return false;
+}
+
+bool UArcaneSubsystem::CreateLobbyWithHostLeave(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, EArcaneHostLeave HostLeave, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError)
+{
+	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
+	static const TCHAR* VisibilityNames[] = { TEXT("friends"), TEXT("code"), TEXT("friends_and_code"), TEXT("public") };
+	TSharedRef<FJsonObject> Options = MakeShared<FJsonObject>();
+	Options->SetNumberField(TEXT("max_players"), FMath::Clamp(MaxPlayers, 2, 64));
+	Options->SetStringField(TEXT("visibility"), VisibilityNames[FMath::Clamp(static_cast<int32>(Visibility), 0, 3)]);
+	if (!PayloadBase64.IsEmpty())
+	{
+		Options->SetStringField(TEXT("payload"), PayloadBase64);
+	}
+	Options->SetStringField(TEXT("host_leave"), HostLeave == EArcaneHostLeave::Transfer ? TEXT("transfer") : TEXT("close"));
+	FString OptionsJson;
+	TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OptionsJson);
+	FJsonSerializer::Serialize(Options, Writer);
+
+	TArray<ANSICHAR> Buf;
+	Buf.SetNumZeroed(16384);
+	const int32 Rc = FArcanePoweredModule::Get().ArcaneLobbyCreateJson(
+		TCHAR_TO_UTF8(*OptionsJson),
 		Buf.GetData(),
 		static_cast<size_t>(Buf.Num()));
 	if (Rc >= 0 && ParseLobbyJson(UTF8_TO_TCHAR(Buf.GetData()), OutLobby))
@@ -755,6 +790,7 @@ void UArcaneSubsystem::PumpLobbyEvents()
 		else if (TypeStr == TEXT("member_left")) Ev.Type = EArcaneLobbyEventType::MemberLeft;
 		else if (TypeStr == TEXT("lobby_closed")) Ev.Type = EArcaneLobbyEventType::LobbyClosed;
 		else if (TypeStr == TEXT("lobby_updated")) Ev.Type = EArcaneLobbyEventType::LobbyUpdated;
+		else if (TypeStr == TEXT("host_changed")) Ev.Type = EArcaneLobbyEventType::HostChanged;
 		else if (TypeStr == TEXT("resync")) Ev.Type = EArcaneLobbyEventType::Resync;
 
 		Obj->TryGetStringField(TEXT("lobby_id"), Ev.LobbyId);

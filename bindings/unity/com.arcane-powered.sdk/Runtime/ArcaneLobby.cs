@@ -25,6 +25,25 @@ namespace ArcanePowered
         Public = 3,
     }
 
+    /// <summary>What happens to a lobby when its host leaves, or their play session ends.</summary>
+    /// <remarks>
+    /// Chosen once, in <see cref="ArcaneLobbyOptions.HostLeave"/>.
+    /// <see cref="ArcaneLobbies.Close(string)"/> always ends the lobby, whatever this says.
+    /// </remarks>
+    public enum ArcaneHostLeave
+    {
+        /// <summary>The lobby ends: every member gets <see cref="ArcaneLobbyEventType.LobbyClosed"/>. The default.</summary>
+        Close = 0,
+
+        /// <summary>
+        /// The longest-standing member still in the game becomes host. The
+        /// members get <see cref="ArcaneLobbyEventType.MemberLeft"/> for the old
+        /// host, then <see cref="ArcaneLobbyEventType.HostChanged"/>. With nobody
+        /// left, the lobby closes.
+        /// </summary>
+        Transfer = 1,
+    }
+
     /// <summary>One player in a lobby, with the connection blob their game published.</summary>
     public sealed class ArcaneLobbyMember
     {
@@ -94,6 +113,12 @@ namespace ArcanePowered
         /// <summary>The host's searchable key/value pairs: a mode, a map, a region.</summary>
         public IReadOnlyDictionary<string, string> Metadata { get; private set; }
 
+        /// <summary>
+        /// What happens when the host leaves. <see cref="ArcaneHostLeave.Close"/>
+        /// when Arcane does not say, as with a desktop app that predates it.
+        /// </summary>
+        public ArcaneHostLeave HostLeave { get; private set; }
+
         internal static ArcaneLobby FromJson(ArcaneJson root)
         {
             var members = new List<ArcaneLobbyMember>();
@@ -111,6 +136,9 @@ namespace ArcanePowered
                 Members = members.ToArray(),
                 MaxPlayers = (int)root["max_players"].AsLong(),
                 Metadata = ReadMetadata(root["metadata"]),
+                HostLeave = root["host_leave"].AsString() == "transfer"
+                    ? ArcaneHostLeave.Transfer
+                    : ArcaneHostLeave.Close,
             };
         }
 
@@ -163,10 +191,14 @@ namespace ArcanePowered
         /// <summary>Somebody joined a lobby this player is in.</summary>
         MemberJoined,
 
-        /// <summary>Somebody left.</summary>
+        /// <summary>Somebody left. When it was the host of a transfer lobby, <see cref="HostChanged"/> follows.</summary>
         MemberLeft,
 
-        /// <summary>The lobby is over. There is no host migration.</summary>
+        /// <summary>
+        /// The lobby is over: the host closed it, or left or lost their session
+        /// in a <see cref="ArcaneHostLeave.Close"/> lobby, or left a
+        /// <see cref="ArcaneHostLeave.Transfer"/> lobby with nobody behind.
+        /// </summary>
         LobbyClosed,
 
         /// <summary>The host changed the lobby's metadata.</summary>
@@ -177,6 +209,18 @@ namespace ArcanePowered
         /// lobbies you are in with <see cref="ArcaneLobbies.Get"/>.
         /// </summary>
         Resync,
+
+        /// <summary>
+        /// The host left a <see cref="ArcaneHostLeave.Transfer"/> lobby:
+        /// <see cref="ArcaneLobbyEvent.UserId"/> is the new host, possibly this
+        /// player. <see cref="MemberLeft"/> for the old host came first.
+        /// </summary>
+        /// <remarks>
+        /// The coop network runs through the host, so it closes with the reason
+        /// <c>host_changed</c>: open it again on the same lobby. The state of the
+        /// match is the game's own business.
+        /// </remarks>
+        HostChanged,
     }
 
     /// <summary>
@@ -189,7 +233,9 @@ namespace ArcanePowered
     /// <see cref="Pseudo"/>; <see cref="ArcaneLobbyEventType.MemberJoined"/>
     /// has <see cref="UserId"/>, <see cref="Pseudo"/> and
     /// <see cref="Payload"/>; <see cref="ArcaneLobbyEventType.MemberLeft"/> has
-    /// <see cref="UserId"/>; <see cref="ArcaneLobbyEventType.LobbyUpdated"/> has
+    /// <see cref="UserId"/>; <see cref="ArcaneLobbyEventType.HostChanged"/> has
+    /// <see cref="UserId"/>, the new host;
+    /// <see cref="ArcaneLobbyEventType.LobbyUpdated"/> has
     /// <see cref="Metadata"/>; <see cref="ArcaneLobbyEventType.Resync"/> has no
     /// <see cref="LobbyId"/> at all, because it is about all of them.
     /// </remarks>
@@ -211,7 +257,7 @@ namespace ArcanePowered
         /// <summary>Who sent the invite.</summary>
         public string FromUserId { get; private set; }
 
-        /// <summary>Who joined or left.</summary>
+        /// <summary>Who joined or left, or who became host on a <see cref="ArcaneLobbyEventType.HostChanged"/>.</summary>
         public string UserId { get; private set; }
 
         /// <summary>The display name of the player this event is about.</summary>
@@ -247,6 +293,7 @@ namespace ArcanePowered
                 case "member_left": return ArcaneLobbyEventType.MemberLeft;
                 case "lobby_closed": return ArcaneLobbyEventType.LobbyClosed;
                 case "lobby_updated": return ArcaneLobbyEventType.LobbyUpdated;
+                case "host_changed": return ArcaneLobbyEventType.HostChanged;
                 case "resync": return ArcaneLobbyEventType.Resync;
                 default: return ArcaneLobbyEventType.Unknown;
             }
@@ -276,6 +323,12 @@ namespace ArcanePowered
         /// and <c>_</c>; values at most 128 characters.
         /// </summary>
         public IDictionary<string, string> Metadata { get; set; } = new Dictionary<string, string>();
+
+        /// <summary>
+        /// What happens to the lobby when its host leaves:
+        /// <see cref="ArcaneHostLeave.Close"/> by default.
+        /// </summary>
+        public ArcaneHostLeave HostLeave { get; set; } = ArcaneHostLeave.Close;
     }
 
     /// <summary>What <see cref="ArcaneLobbies.Search(ArcaneLobbyQuery)"/> looks for.</summary>

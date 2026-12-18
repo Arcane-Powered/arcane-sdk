@@ -2,6 +2,13 @@ const PROTOCOL = 1;
 const HELLO_TIMEOUT_MS = 1000;
 
 export type Visibility = "friends" | "code" | "friends_and_code" | "public";
+
+/**
+ * What happens to a lobby when its host leaves, or their play session ends.
+ * `"close"` ends it (the default); `"transfer"` hands it to the longest-standing
+ * member, and closes it when nobody is left. `close(lobbyId)` always ends it.
+ */
+export type HostLeave = "close" | "transfer";
 export type Bytes = Uint8Array | string;
 
 export interface Achievement {
@@ -50,6 +57,8 @@ export interface Lobby {
 	visibility: Visibility;
 	max_players: number;
 	metadata: Record<string, string>;
+	/** Reads `"close"` when the desktop app does not send it. */
+	host_leave: HostLeave;
 	members: LobbyMember[];
 	expires_at: string;
 }
@@ -59,6 +68,8 @@ export interface LobbyOptions {
 	visibility: Visibility;
 	payload: Bytes;
 	metadata?: Record<string, string>;
+	/** `"close"` when omitted. */
+	hostLeave?: HostLeave;
 }
 
 export interface LobbySummary {
@@ -82,6 +93,8 @@ export type LobbyEvent =
 	| { type: "member_joined"; lobby_id: string; user_id: string; pseudo: string; payload: Uint8Array }
 	| { type: "member_left"; lobby_id: string; user_id: string }
 	| { type: "lobby_closed"; lobby_id: string }
+	/** The host left a `transfer` lobby: `user_id` is the new host, possibly this player. `member_left` for the old host came first. */
+	| { type: "host_changed"; lobby_id: string; user_id: string }
 	| { type: "lobby_updated"; lobby_id: string; metadata: Record<string, string> }
 	| { type: "resync" };
 
@@ -140,6 +153,7 @@ function mapLobby(raw: any): Lobby {
 	return {
 		...raw,
 		metadata: raw.metadata ?? {},
+		host_leave: raw.host_leave === "transfer" ? "transfer" : "close",
 		host_payload: fromBase64(raw.host_payload),
 		members: (raw.members ?? []).map((member: any) => ({ ...member, payload: fromBase64(member.payload) })),
 	};
@@ -167,6 +181,8 @@ function mapEvent(raw: any): LobbyEvent | null {
 			return { type: "member_left", lobby_id: raw.lobby_id, user_id: raw.user_id ?? "" };
 		case "lobby_closed":
 			return { type: "lobby_closed", lobby_id: raw.lobby_id };
+		case "host_changed":
+			return { type: "host_changed", lobby_id: raw.lobby_id, user_id: raw.user_id ?? "" };
 		case "lobby_updated":
 			return { type: "lobby_updated", lobby_id: raw.lobby_id, metadata: raw.metadata ?? {} };
 		default:
@@ -357,6 +373,7 @@ class P2p {
 			visibility: options.visibility,
 			payload: toBase64(options.payload),
 			metadata: options.metadata ?? {},
+			host_leave: options.hostLeave ?? "close",
 		});
 	}
 

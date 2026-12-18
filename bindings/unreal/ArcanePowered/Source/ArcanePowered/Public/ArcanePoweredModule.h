@@ -40,6 +40,7 @@ public:
 	using FnSavesDelete = int (*)(const char*, char*, size_t);
 	using FnSavesFlush = int (*)(char*, size_t);
 	using FnLobbyCreate = int (*)(uint8, int, const char*, char*, size_t);
+	using FnLobbyCreateJson = int (*)(const char*, char*, size_t);
 	using FnLobbyJoinCode = int (*)(const char*, const char*, char*, size_t);
 	using FnLobbyJoin = int (*)(const char*, const char*, char*, size_t);
 	using FnLobbyGet = int (*)(const char*, char*, size_t);
@@ -76,6 +77,7 @@ public:
 	FnGetStr ArcaneSavesStatusJson = nullptr;
 	FnSavesFlush ArcaneSavesFlush = nullptr;
 	FnLobbyCreate ArcaneLobbyCreate = nullptr;
+	FnLobbyCreateJson ArcaneLobbyCreateJson = nullptr;
 	FnLobbyJoinCode ArcaneLobbyJoinCode = nullptr;
 	FnLobbyJoin ArcaneLobbyJoin = nullptr;
 	FnLobbyGet ArcaneLobbyGet = nullptr;
