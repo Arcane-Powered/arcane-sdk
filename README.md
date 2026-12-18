@@ -32,8 +32,7 @@ client.shutdown();  // ends the session and reports the final playtime
 
 One background thread (`arcane-session`) reports playtime once a minute and
 samples FPS in 30-second windows while the player allows it. It also polls lobby
-events — but only once the game has called `p2p()`, and every 5 seconds instead
-of 60 while a lobby is open. Ownership itself is never revalidated on its own.
+events — but only once the game has called `p2p()`, and then every 5 seconds. Ownership itself is never revalidated on its own.
 
 Native engines get the same client as a C ABI singleton — see [`include/arcane_sdk.h`](./include/arcane_sdk.h).
 Unity gets it wrapped: [`bindings/unity`](./bindings/unity) is a UPM package that checks ownership before your
