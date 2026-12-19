@@ -576,6 +576,8 @@ GET  /v1/games/{game_id}/launch-context   → 200 { "join_code": "K7P3QX" | null
     reason `host_changed` (a `closed` network event). The game opens it again on the same
     lobby. The state of the match is the game's own business: neither the desktop app
     nor Arcane carries it over.
+  - An SDK older than 0.20.0 drops `host_changed` as an unknown event, without a resync:
+    a member running one learns the new host only by reading the lobby again.
 - `/lobbies/events` is the only polled route in the SDK, and only once the game has
   called `p2p()` at least once. `cursor` and every event `id` are opaque **strings**
   (the SDK also reads a number, which desktop apps sent until December 2026; SDKs up to

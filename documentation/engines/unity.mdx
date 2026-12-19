@@ -146,6 +146,8 @@ Arcane.Lobbies.ResyncRequested += e => Refresh();            // ask, don't repla
 
 By default a lobby ends when its host leaves. Create it with `HostLeave = ArcaneHostLeave.Transfer` and the longest-standing member becomes host instead: the members get `MemberLeft` for the old host, then `HostChanged` with the new host in `e.UserId`. `Close` always ends a lobby. The coop network goes through the host, so it closes with the reason `host_changed` when the host changes: open it again on the same lobby. The state of the match is your game's business.
 
+Check `lobby.HostLeave` after creating: an older Arcane desktop app ignores the setting, answers `Close` and ends the lobby with its host. Some older ones also give `desktop_closed` as the reason of a host change. In a `Transfer` lobby, read it with `Arcane.Lobbies.GetAsync` before you send the player back to the menu: if it is still open, open the network again.
+
 ```csharp
 Arcane.Lobbies.Create(new ArcaneLobbyOptions { MaxPlayers = 4, HostLeave = ArcaneHostLeave.Transfer });
 Arcane.Lobbies.HostChanged += e => { if (e.UserId == myUserId) BecomeHost(); };
@@ -186,7 +188,11 @@ Arcane.Net.Open(lobby.LobbyId);                        // allowRelay: false keep
 
 Arcane.Net.PeerConnected  += e => AddPlayer(e.Peer, e.UserId, e.IsHost);
 Arcane.Net.QualityChanged += e => ShowPing(e.Peer, e.RttMs, e.Route);
-Arcane.Net.Closed         += e => ReturnToMenu();
+Arcane.Net.Closed         += e =>
+{
+    if (e.Reason == "host_changed") _ = Arcane.Net.OpenAsync(lobby.LobbyId);   // the lobby lives on
+    else ReturnToMenu();
+};
 
 Arcane.Net.Send(ArcaneNet.Host, ArcaneNetChannel.Unreliable, positionBytes);
 
