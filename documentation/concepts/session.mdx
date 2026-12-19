@@ -33,7 +33,7 @@ The session never opens the `arcane-powered://` deep link. If the desktop app is
 
 ## Playtime
 
-Playtime is the wall of time between `init` and the end of the session, measured with a **monotonic clock** (`Instant`). Changing the system clock cannot inflate or rewind it. It is not paused when the player alt-tabs or opens a menu — session time is process time.
+Playtime is wall-clock time between `init` and the end of the session, measured with a **monotonic clock** (`Instant`). Changing the system clock cannot inflate or rewind it. It is not paused when the player alt-tabs or opens a menu — session time is process time.
 
 Every heartbeat carries the **cumulative** seconds since `init`, not a delta, so a lost or replayed heartbeat cannot corrupt the total.
 
@@ -123,4 +123,3 @@ If the desktop app stops answering entirely, it expires the session on its side 
 ## Next steps
 
 - [Client](/concepts/client) — lifecycle and what else the client holds
-- [Rust API](/reference/rust-api) · [C ABI](/reference/c-abi)

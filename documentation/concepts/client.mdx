@@ -8,9 +8,7 @@ keywords: ["ArcaneClient", "init", "user_id", "game_id", "refresh", "lifecycle"]
 
 ## Why a client
 
-Before 0.4 every call was a free function taking the game id, and every call redid the whole job: resolve paths, read the ticket from disk, parse the JWKS, verify the JWT, sometimes talk to the desktop app over loopback. Nothing was kept.
-
-The client does that work **once** and holds the result:
+The client resolves paths, reads the ticket, verifies the JWT and talks to the desktop app **once**, and holds the result:
 
 | What | Accessor | Source |
 |------|----------|--------|
@@ -25,8 +23,6 @@ The client does that work **once** and holds the result:
 | Achievements | `achievements()` | the [achievement](/concepts/achievements) routes, plus the cache `list()` fills |
 | Friends | `friends()` | the [friends](/concepts/friends) route on the Arcane desktop app |
 | P2P lobbies | `p2p()` | the [lobby](/concepts/lobbies) routes, plus the event queue the session thread fills |
-
-More Arcane surfaces will hang off this client as they ship — that is the point of having it.
 
 ## Lifecycle
 
@@ -56,12 +52,7 @@ client.refresh()?;
 
 `init` also opens a play session. It costs one thread that is asleep about 59 seconds out of 60, and it never blocks or fails `init` — if the Arcane desktop app is not reachable, tracking stays `Pending` and retries quietly.
 
-```rust
-client.frame();                              // once per rendered frame, for FPS
-client.set_graphics("2560x1440", "high");    // when display settings change
-client.session();                            // tracking, playtime, samples
-client.shutdown();                           // end it now, 2-second timeout
-```
+Details: [Session](/concepts/session).
 
 Achievements, friends and lobbies hang off the same client, and cost nothing until you call them:
 
@@ -80,16 +71,7 @@ Cloning the client **shares** that session — it ends when the last clone is dr
 
 ## Which account's ticket
 
-Several Arcane accounts can have tickets cached on one machine. The client resolves **the signed-in one**, in this order:
-
-1. `ARCANE_USER_ID` names the account Arcane Powered launched the game for → read exactly that account's ticket, with no fallback.
-2. `session.json` names a user → the same lookup for that account. If the ticket is not there, the result is `ticket_missing` — another account's ticket is never substituted.
-3. `session.json` records a signed-out state → `not_authenticated`.
-4. No `session.json` (an Arcane desktop build that predates it) → scan the ticket directories. Exactly one match is used; several matches give [`ambiguous_session`](/concepts/errors) rather than a guess.
-
-The variable only picks the file. The ticket inside is verified in full — signature, title, device — so naming an account is a hint, never proof.
-
-This is why `user_id` matters beyond being nice to display. Picking the wrong account's ticket is not a cosmetic bug: it lets one player run on another's entitlement on a shared machine.
+The client uses the signed-in account's ticket and never substitutes another account's. The resolution order is in [Ownership](/concepts/ownership#which-accounts-ticket).
 
 ## C ABI: a process-wide singleton
 
@@ -120,12 +102,8 @@ Calling a getter before `arcane_sdk_init` returns `not_initialized` rather than 
 
 `init` reads `ARCANE_GAME_ID` and validates it **before any filesystem or network work**. An unset or empty variable gives `missing_game_id` — the game was not started by Arcane Powered. A value longer than 256 bytes, or containing anything outside ASCII letters, digits, `_`, `-` and `.`, gives `invalid_game_id` immediately, naming the offending character and its index.
 
-That turns a whole class of confusing downstream failures — a stray quote, trailing whitespace from a shell profile, a path pasted instead of an id — into one obvious error at startup.
-
-The game id is a public identifier, not a credential: it says which title you are, and nothing more. Ownership is proven by the signed ticket `init` verifies, so a game id in a log or a crash dump gives an attacker nothing.
+What a game id is and why it is not a secret: [Ownership](/concepts/ownership#game-id).
 
 ## Developer overrides
 
-`ARCANE_GAME_ID` and `ARCANE_USER_ID` are set by the Arcane desktop app in production, and by you when you run your build by hand. Every other variable the SDK reads — `ARCANE_DRM_ROOT`, `ARCANE_SDK_PORT`, `ARCANE_OFFLINE_ONLY`, `ARCANE_SESSION_TICK_MS` — is local testing and QA tooling, and must **never** be set in a shipped game.
-
-Both sets are documented in [Local development](/concepts/local-development), along with the workflow for starting your game outside the launcher.
+Environment variables and the workflow for starting your game outside the launcher: [Local development](/concepts/local-development). None of them may be set in a shipped game.

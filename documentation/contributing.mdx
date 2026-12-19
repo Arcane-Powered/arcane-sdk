@@ -27,7 +27,6 @@ flowchart LR
 1. Use a [Conventional Commits](https://www.conventionalcommits.org/) **PR title** (validated by CI).
 2. If the title releases, bump **`Cargo.toml`** (and `Cargo.lock`) to the expected SemVer.
 3. Keep `include/arcane_sdk.h` in sync if you change `src/ffi.rs`.
-4. Rebase onto `main` when the queue says you are behind — then fix the version if another releasing PR landed first.
 
 ### SemVer vs title
 
@@ -74,15 +73,13 @@ CI verifies the header is up to date. The release job does not install cbindgen.
 
 ## Local docs preview
 
-From `documentation/`:
+From the `arcane-powered-mvp` repo, which builds the site from these pages:
 
 ```bash
-bunx mint dev
+SDK_DOCS_DIR=/path/to/arcane-sdk/documentation bun run --filter @arcane/docs dev
 ```
 
 ## What maintainers configure once
-
-Documented for operators (GitHub **Settings**):
 
 - Ruleset on `main`: PR + merge queue, require branch up to date, signed commits optional
 - Required checks: conventional title, version bump, CI (check + C header)

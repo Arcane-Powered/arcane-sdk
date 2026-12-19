@@ -47,11 +47,7 @@ let client = ArcaneClient::init()?;
 # Ok::<(), arcane_sdk::SdkError>(())
 ```
 
-The ids come from the launch environment: Arcane Powered sets `ARCANE_GAME_ID` to your title's game id and `ARCANE_USER_ID` to the signed-in account on the game process. To run your build outside the launcher, set them yourself — see [Local development](/concepts/local-development).
-
-```bash
-ARCANE_GAME_ID=9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413 cargo run --example client_init
-```
+The ids come from the launch environment; to run outside the launcher, see [Local development](/concepts/local-development).
 
 Reads and validates the game id, short-circuits to `DrmDisabled` when the cached flag says DRM is off, otherwise verifies the cached ticket. On `ticket_missing` / `ticket_expired` it contacts the Arcane desktop loopback (and may open the app) to refresh, then re-verifies. See [Ownership model](/concepts/ownership).
 
@@ -214,8 +210,6 @@ impl Friends<'_> {
 }
 ```
 
-`list` is **synchronous** — one loopback round trip on the calling thread, around a millisecond. Call it when a friends menu opens or on a timer of your own, never per frame.
-
 The SDK caches nothing: the Arcane desktop app caches the list for 15 seconds and reports `stale` when it served that cache while offline — a success, not an error.
 
 ```rust
@@ -284,7 +278,7 @@ let joined = client.p2p().join_by_code("k7p3qx", my_endpoint)?;   // case-insens
 
 ### `create`, `set_metadata`, `search`
 
-`create` takes a `LobbyOptions` — `max_players`, `visibility`, `payload` and up to `MAX_LOBBY_METADATA_PAIRS` (16) `metadata` pairs — and is the only way to open a `Visibility::Public` lobby with metadata; `create_lobby` is `create` with no metadata and `HostLeave::Close`. `host_leave` decides what happens when the host leaves: `Close` ends the lobby, `Transfer` hands it to the longest-standing member and sends `MemberLeft` then `HostChanged` (the coop network closes with the reason `host_changed`; open it again). `set_metadata` replaces the whole set on a lobby this player hosts and sends the other members `LobbyUpdated`. `search` lists open public lobbies of this game, friends' first, every `LobbyQuery::filters` pair matched exactly, at most `MAX_LOBBY_SEARCH_RESULTS` (50).
+`create` takes a `LobbyOptions` — `max_players`, `visibility`, `payload` and up to `MAX_LOBBY_METADATA_PAIRS` (16) `metadata` pairs — and is the only way to open a `Visibility::Public` lobby with metadata; `create_lobby` is `create` with no metadata and `HostLeave::Close`. `host_leave` decides what happens when the host leaves: `Close` ends the lobby, `Transfer` hands it to another member; see [Ending a lobby](/concepts/lobbies#ending-a-lobby). `set_metadata` replaces the whole set on a lobby this player hosts and sends the other members `LobbyUpdated`. `search` lists open public lobbies of this game, friends' first, every `LobbyQuery::filters` pair matched exactly, at most `MAX_LOBBY_SEARCH_RESULTS` (50).
 
 Keys are 1–`MAX_LOBBY_METADATA_KEY_LEN` (32) characters of `a–z 0–9 _`, values at most `MAX_LOBBY_METADATA_VALUE_LEN` (128). Anything else is `invalid_argument` before any call.
 

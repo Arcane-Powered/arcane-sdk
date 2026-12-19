@@ -6,12 +6,8 @@ keywords: ["p2p", "lobby", "join code", "invite", "multiplayer", "matchmaking", 
 
 Arcane gives you the **meeting point**. Your game keeps its netcode.
 
-Steam, Epic Online Services and Discord all start from the same idea: the platform hosts a *lobby* — a party object with a host, members and a capacity — players get in by friend invitation, by code, or by hitting "Join" on a friend, and the platform acts as a mailbox so members can swap connection details. The heavy half is the transport (Steam Datagram Relay, EOS P2P with relays), and it is optional: plenty of shipped games use a Steam lobby with their own netcode.
-
-Arcane ships that first half only.
-
 <Note>
-  **No skill-based matchmaking, and the host is yours to keep or hand over.** By default a lobby ends when its host leaves; create it with `HostLeave::Transfer` and it passes to another member instead. Arcane carries an opaque `payload` for each member — an address, a ticket from your own netcode, whatever you want, up to 4 KiB — and never reads it. Connect with your own netcode, or with the [coop network](/concepts/coop-network), which needs no port to open.
+  **No skill-based matchmaking, and the host is yours to keep or hand over.** By default a lobby ends when its host leaves; create it with `HostLeave::Transfer` and it passes to another member instead. Arcane carries an opaque `payload` for each member — an address, a ticket from your own netcode, whatever you want, up to 4 KiB — and never reads it. Connect with your own netcode, or with the [coop network](/concepts/coop-network), which needs no port to open. See [Ending a lobby](#ending-a-lobby).
 </Note>
 
 ## The scenario
@@ -176,7 +172,7 @@ for event in client.p2p().poll_events() {
 
 It arrives before the events of the same poll, so acting on it first and then applying the rest is correct. `LobbyEvent::lobby_id()` answers `None` for it — it is about every lobby you are in, not one.
 
-The polling behind it is **armed by your first call to `client.p2p()`** and not before — a game that never touches lobbies never pays for any of this. Once armed, the session thread asks the Arcane desktop app for events every 5 seconds. Heartbeats keep their own 60-second schedule regardless.
+The polling behind it is **armed by your first call to `client.p2p()`** and not before — a game that never touches lobbies never pays for any of this. Once armed, the session thread asks the Arcane desktop app for events every 5 seconds.
 
 ```rust
 client.session().lobby_events;   // Off | Active | Unavailable
@@ -234,9 +230,7 @@ In a `Transfer` lobby the members get `MemberLeft` for the old host, **then** `H
   **Use `Transfer` only when every player's build knows it.** A build made with an SDK older than 0.20.0 (for a browser game, a web SDK without `hostLeave`) sees the old host leave and never hears who took over, even when it is that player. If you cannot update them all, have those builds read the lobby again on `MemberLeft`: `host_user_id` names the new host.
 </Warning>
 
-<Warning>
-  **The coop network closes on a host change.** It runs through the host, so when the host changes the network ends with `Closed { reason: "host_changed" }`. The game opens it again on the same lobby. What became of the match — its state, who simulates what — is the game's own business: Arcane does not carry it over.
-</Warning>
+On a host change the [coop network](/concepts/coop-network) closes and the game opens it again.
 
 <Warning>
   Every call here except `poll_events()` and a cached `launch_join_code()` is **synchronous**: one loopback round trip to the Arcane desktop app, on your thread, around a millisecond. Call them from menus and lobby flows, never per frame.
@@ -244,23 +238,7 @@ In a `Transfer` lobby the members get `MemberLeft` for the old host, **then** `H
 
 ## Errors
 
-| Code | When |
-|------|------|
-| `invalid_argument` | Payload over 4096 bytes, a malformed join code, or a malformed id — all raised before any call |
-| `lobby_not_found` | No open lobby with that id or code |
-| `lobby_full` | The lobby already holds `max_players` |
-| `lobby_closed` | The host closed it, or their session expired |
-| `not_friends` | The lobby is friends-only and this account is not one |
-| `not_host` | `set_metadata` from a member who is not the host |
-| `rate_limited` | Too many searches in a short time — wait and retry |
-| `not_owned` | `search` from an account that does not own the game |
-| `not_authenticated` | Nobody is signed in to the Arcane desktop app |
-| `feature_unavailable` | The Arcane desktop app predates the lobby routes — update it |
-| `arcane_unavailable` (on a lobby object) | Arcane sent something the SDK will not carry: a payload over 4096 bytes, or a lobby with no id |
-| `arcane_unavailable` | The desktop app is not running |
-| `network_required` | `ARCANE_OFFLINE_ONLY` is set — raised before any call |
-
-Full table and what to do about each: [Errors](/concepts/errors).
+`invalid_argument`, `lobby_not_found`, `lobby_full`, `lobby_closed`, `not_friends`, `not_host`, `rate_limited`, `not_owned`, `not_authenticated`, `feature_unavailable`, `arcane_unavailable`, `network_required`. When each is raised and what to do: [Errors](/concepts/errors).
 
 ## In C
 
@@ -302,5 +280,3 @@ Payloads are base64 in **both** directions in C: you pass one in, you get them b
 
 - [Friends](/concepts/friends) — who to invite, and who is in your game right now
 - [Session](/concepts/session) — the thread that polls events, and what else it does
-- [Errors](/concepts/errors) — every code, and its fix
-- [Rust API](/reference/rust-api) · [C ABI](/reference/c-abi)
