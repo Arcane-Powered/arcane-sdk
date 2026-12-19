@@ -1,28 +1,21 @@
-# Arcane SDK docs
+# Arcane SDK & Publisher Portal docs
 
-Mintlify documentation for the Arcane SDK — the native bridge between games and Arcane Powered.
+Source MDX pages for the SDK and Publisher portal sections of [docs.arcane-powered.com](https://docs.arcane-powered.com) (built and hosted from `arcane-powered-mvp/docs` on Cloudflare Pages).
 
 ## Preview locally
 
-From this directory:
+From `arcane-powered-mvp`:
 
 ```bash
-bunx mint dev
-```
-
-Opens at [http://localhost:3000](http://localhost:3000) by default.
-
-## Validate
-
-```bash
-bunx mint validate
-bunx mint broken-links
+SDK_DOCS_DIR=/path/to/arcane-sdk/documentation bun run --filter @arcane/docs dev
 ```
 
 ## Structure
 
-- `docs.json` — site config and navigation
-- `index.mdx` / `quickstart.mdx` — getting started (game integration)
-- `contributing.mdx` — how the GitHub repo works (PRs, SemVer, merge queue, releases)
-- `concepts/` — ownership model and errors
+- `sidebar.json` — navigation tabs and page order for `SDK` and `Publisher portal`
+- `index.mdx` / `get-the-sdk.mdx` / `quickstart.mdx` — getting started
+- `contributing.mdx` — PRs, SemVer, merge queue, and releases
+- `concepts/` — client lifecycle, ownership, sessions, achievements, saves, friends, lobbies, errors
+- `engines/` — Unity, Unreal, and Web integrations
 - `reference/` — Rust API and C ABI
+- `portal/` — studio setup, store page, builds, review, pricing, selling tools
