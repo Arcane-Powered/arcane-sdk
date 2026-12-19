@@ -50,7 +50,7 @@ The same build runs anywhere. In your own browser, on an itch page, or when the 
 |---|---|
 | Achievements | `achievements.list()`, `achievements.unlock(key)`, `achievements.isUnlocked(key)` |
 | Friends | `friends.list()`, `friends.sendRequest(userId)`, `friends.pollEvents()` |
-| Lobbies | `p2p.create({ maxPlayers, visibility, payload, metadata, hostLeave })` (`hostLeave` is `"close"`, the default, or `"transfer"`, which hands the lobby to another member with a `host_changed` event), `p2p.createLobby(maxPlayers, visibility, payload)`, `p2p.joinByCode(code, payload)`, `p2p.join(lobbyId, payload)`, `p2p.getLobby(id)`, `p2p.setMetadata(id, metadata)`, `p2p.search({ filters, hasFreeSlot, limit })`, `p2p.invite(id, userId)`, `p2p.leave(id)`, `p2p.close(id)`, `p2p.launchJoinCode()`, `p2p.pollEvents()` |
+| Lobbies | `p2p.create({ maxPlayers, visibility, payload, metadata, hostLeave })` (`hostLeave`: `"close"` or `"transfer"`; see [Ending a lobby](/concepts/lobbies#ending-a-lobby)), `p2p.createLobby(maxPlayers, visibility, payload)`, `p2p.joinByCode(code, payload)`, `p2p.join(lobbyId, payload)`, `p2p.getLobby(id)`, `p2p.setMetadata(id, metadata)`, `p2p.search({ filters, hasFreeSlot, limit })`, `p2p.invite(id, userId)`, `p2p.leave(id)`, `p2p.close(id)`, `p2p.launchJoinCode()`, `p2p.pollEvents()` |
 | Saves | `saves.list()`, `saves.read(slot)`, `saves.readText(slot)`, `saves.write(slot, data)`, `saves.delete(slot)` |
 | Focus | `on("pause", fn)`, `on("resume", fn)` |
 

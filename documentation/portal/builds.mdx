@@ -46,7 +46,7 @@ After the first build of a title, you can upload from a terminal or a CI job (Gi
 
 <Steps>
   <Step title="Create a key">
-    **Settings → API Access** creates a key. It is shown once: store it as a secret.
+    Create an API key ([Studio and team](/portal/studio#api-keys)).
   </Step>
   <Step title="Download the tool">
     The upload tool is served by the portal. It needs Node.js 20 or later and nothing else.
@@ -70,4 +70,4 @@ After the first build of a title, you can upload from a terminal or a CI job (Gi
   </Step>
 </Steps>
 
-The same rules apply as in the portal: a studio not yet approved cannot upload, a held update waits for review, and browser builds are checked against the same limits. The size limits above apply. Desktop builds are uploaded in chunks, with no other per-file cap; browser and Android files are sent whole, at most 512 MB each. Every upload made with a key shows in the studio's activity log.
+The same rules apply as in the portal: a studio not yet approved cannot upload, a held update waits for review, and browser builds are checked against the same limits. Desktop builds are uploaded in chunks, with no other per-file cap; browser and Android files are sent whole, at most 512 MB each. Every upload made with a key shows in the studio's activity log.

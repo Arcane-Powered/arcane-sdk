@@ -3,8 +3,6 @@ title: Unreal Engine
 description: C++ and Blueprint integration for Unreal Engine 4.27 through 5.x on Windows, macOS, and Linux.
 ---
 
-# Unreal Engine
-
 The `ArcanePowered` plugin wraps the Arcane SDK C ABI (`include/arcane_sdk.h`) behind a `UGameInstanceSubsystem` and non-blocking Blueprint async nodes. Because it loads `arcane_sdk.dll` / `libarcane_sdk.dylib` / `libarcane_sdk.so` dynamically via `FPlatformProcess::GetDllHandle`, the same C++ source builds cleanly across **UE 4.27 through UE 5.x** on **Win64**, **macOS (universal)**, and **Linux x86_64 (Steam Deck)**.
 
 ## Installation
@@ -40,7 +38,7 @@ Every blocking loopback operation has a non-blocking `UBlueprintAsyncActionBase`
 - **Friends**: `List Friends Async`
 - **P2P Lobbies**: `Create Lobby Async`, `Join Lobby By Code Async`, plus `OnLobbyEvent` and `OnNetMessage` multicast delegates on `UArcaneSubsystem`.
 
-`Create Lobby With Host Leave` is **not** one of them: it blocks the calling thread for one request to the desktop app. It creates a lobby that says what happens when the host leaves: `Close`, the default, or `Transfer`, where the longest-standing member becomes host, with a `HostChanged` lobby event. The coop network then closes with the reason `host_changed`, so open it again. `Create Lobby Async` does not have the setting yet.
+`Create Lobby With Host Leave` is **not** one of them: it blocks the calling thread for one request to the desktop app. It takes the host-leave setting (`Close` or `Transfer`); see [Ending a lobby](/concepts/lobbies#ending-a-lobby). `Create Lobby Async` does not have the setting yet.
 
 ## Sample project
 

@@ -4,7 +4,7 @@ description: "From a studio account to a game players can buy: sign-up, approval
 keywords: ["publish", "studio", "publisher portal", "review", "stripe", "builds", "discovery", "store"]
 ---
 
-This page walks a studio through everything between "we want to be on Arcane Powered" and "players can buy our game", in order. Everything happens in the **publisher portal**, at [portal.arcane-powered.com](https://portal.arcane-powered.com); each step links to the page that covers it in detail. Integrating the SDK is optional: a game without it still launches, and Arcane tracks its playtime from the process. See [Get the SDK](/get-the-sdk) when you want achievements, friends, lobbies or ownership checks.
+This page walks a studio through everything between "we want to be on Arcane Powered" and "players can buy our game", in order. Everything happens in the **publisher portal**, at [portal.arcane-powered.com](https://portal.arcane-powered.com); each step links to the page that covers it in detail.
 
 <Steps>
   <Step title="Create your studio">
@@ -24,17 +24,15 @@ This page walks a studio through everything between "we want to be on Arcane Pow
   <Step title="Create the title and its store page">
     **Games → New title.** Fill in the store page: description, cover, screenshots, trailer, tags and system requirements, then set the price on the **Pricing** tab. Add DLCs and editions (bundles of the game and its DLCs) from the same workspace. See [Store page](/portal/store-page).
 
-    Every game also declares how it used **generative AI** (LLMs, image, music and voice generators; upscaling and ordinary tools do not count), on the **Generative AI** tab. Players see a badge built from it. A false declaration gets the game refused or removed.
+    Every game also declares how it used **generative AI** (LLMs, image, music and voice generators; upscaling and ordinary tools do not count), on the **Generative AI** tab. See [Store page](/portal/store-page).
   </Step>
   <Step title="Upload a build">
     The **Builds** tab uploads Windows, macOS and Linux builds, an HTML5 build players run in their browser, or an Android `.apk`. Uploads resume after a dropped connection. Builds can be published at once, kept as drafts or scheduled. See [Builds](/portal/builds).
 
     After the first build, you can upload from a terminal or a CI job with a studio API key: see [From the command line or CI](/portal/builds#from-the-command-line-or-ci).
-
-    Every build is scanned for malware before it is published. A build that fails the scan is refused and never reaches players.
   </Step>
   <Step title="Submit the game for review">
-    Every game's **first release** is reviewed by Arcane before players can see it. **Submit for review** checks that the store page has a description, a cover, screenshots, a price, system requirements, a published build and an AI declaration, then freezes a copy of the page for the reviewer. Staff play the game in the desktop app and approve it, or send it back with a note.
+    Every game's **first release** is reviewed by Arcane before players can see it. **Submit for review** checks the store page and freezes a copy of it for the reviewer, who plays the game and approves it or sends it back with a note.
 
     Once approved, you choose when it goes live. See [Release review](/portal/review).
   </Step>
@@ -42,15 +40,7 @@ This page walks a studio through everything between "we want to be on Arcane Pow
 
 ## Updates after release
 
-How much Arcane looks at your updates depends on your studio's **trust level**, which Arcane sets and may change per game:
-
-| Level | What happens to an update |
-|---|---|
-| 1 — Review all (every new studio) | Held until Arcane releases it to players |
-| 2 — Spot checks | Goes live at once; one update in five is checked afterwards |
-| 3 — Free | Goes live at once; only new games are reviewed |
-
-Store-page edits on a live game are not reviewed. Arcane can take a game down at any level when it breaks the studio terms.
+How closely Arcane checks your updates depends on your studio's trust level. See [Release review](/portal/review#updates-after-release).
 
 ## Where your game is sold
 
@@ -58,23 +48,11 @@ Details in [Storefronts and pricing](/portal/storefronts).
 
 Arcane has two storefronts. While Discovery is in beta, the launcher shows Discovery in place of the Store, and the Store reads as coming soon.
 
-- **Discovery**, for small independent games. A team of 15 people or fewer can join from the title's **Discovery** tab. You choose Arcane's share of each sale (10 % by default, anywhere from 0 to 100 %), and the portal simulates what you receive on a 1, 2 or 5 € copy. Second-hand resale is **opt-in on Discovery only** (off by default, available on paid games meeting the USD minimum; free games and donations can never be resold). You can add reward tiers, a funding goal, pay-what-you-want on a paid game, or donations on a free one. Once the game reaches the Discovery milestone (50,000 paid copies by default), it automatically and mandatorily moves to the Store at the graduated 10 % rate — including during beta (the game leaves Discovery, stays reachable and purchasable via its direct store page and studio page, and appears in the Store catalog once the Store opens).
-- **The Store**, for everything else. Arcane keeps **15 %** of each sale before tax, **10 %** for a game that came from Discovery. A different rate can be negotiated for a studio or a game. Second-hand resale is **mandatory** for all paid games and non-cosmetic add-ons on the Store (studios cannot disable it; only cosmetics and in-game currency are optional), on the marketplace planned for the first quarter of 2027.
+- **Discovery**, for small independent games.
+- **The Store**, for everything else.
 
 In both cases Arcane collects the payment and the tax, and your share is transferred to your Stripe account. A free game is never "bought": players add it to their library.
 
 ## Other tools in the portal
 
-Details in [Selling tools](/portal/selling-tools).
-
-- **Activation keys** for press, giveaways, bundles or retail. A key copy can never be resold.
-- **Pre-orders** and **demo builds**.
-- **Free periods**: let players play the full game for free for a while.
-- **Bundles** with other studios' games, and discounts for owners of your other games.
-- **Devlogs**: news sent to everyone who owns or follows the game, optionally by email.
-- **Revenue sharing** and **credits** with partner studios (publisher, developer, distributor), each paid directly by Stripe.
-- **Analytics**: sales, players, wishlists and where the game appears on the store.
-
-## Questions
-
-Reply to the Arcane team member who contacted you.
+Activation keys, pre-orders and demos, free periods, bundles, devlogs, revenue sharing and analytics: see [Selling tools](/portal/selling-tools).

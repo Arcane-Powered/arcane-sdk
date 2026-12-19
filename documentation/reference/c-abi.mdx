@@ -54,7 +54,7 @@ Two conventions, by function kind. Both are in the header as named constants.
 int arcane_sdk_init(char *err_buf, size_t err_len);
 ```
 
-Checks ownership and builds the singleton. Call once at launch. You pass no id: Arcane Powered sets the **game id** of your title in `ARCANE_GAME_ID` and the signed-in account in `ARCANE_USER_ID` on the game process, and the SDK reads both. Set them yourself to run your build outside the launcher — see [Local development](/concepts/local-development).
+Checks ownership and builds the singleton. Call once at launch. You pass no id: the SDK reads it from the environment. To run outside the launcher, see [Local development](/concepts/local-development).
 
 It takes no string argument, so it never returns `1`: the result is `0` or `2`. On `2`, `err_buf` holds `code: message — hint (context…)`. Parse up to the first `:` for the stable code — `missing_game_id` is what you get when nothing set `ARCANE_GAME_ID`.
 
@@ -120,7 +120,7 @@ int arcane_sdk_lobby_close(const char *lobby_id, char *err_buf, size_t err_len);
 
 Invite one friend to a [lobby](/concepts/lobbies), leave one, or close one you host. Each is one synchronous loopback call — never from the render loop. Returns `1` on a null / non-UTF-8 id or before init, `2` on an SDK error written to `err_buf`: `not_friends`, `lobby_not_found`, `lobby_closed`, `invalid_argument` for a malformed id (raised before any call).
 
-`close` ends the lobby for everyone, whatever its `host_leave` setting; its members get a `lobby_closed` event. `leave` by the host of a `host_leave: "transfer"` lobby hands it to the longest-standing member instead (`member_left`, then `host_changed`); the default, `close`, ends it.
+`close` ends the lobby for everyone. What `leave` does for a host depends on `host_leave`: see [Ending a lobby](/concepts/lobbies#ending-a-lobby).
 
 ### `arcane_sdk_friend_request`
 
@@ -230,7 +230,7 @@ if (arcane_sdk_friends_json(json, sizeof(json)) > 0) {
 }
 ```
 
-`in_game` is `true` for a friend playing this title right now — the one named in `ARCANE_GAME_ID`. `playing_game_id` names whatever title they are in, or `null`, which is what tells "online" apart from "online but busy elsewhere". `stale` is `true` when the desktop app answered from its cache because it is offline; the list is still usable. A `-4` means the call failed — read `arcane_sdk_last_error_json` for the code.
+`in_game` is `true` for a friend playing this title right now. `playing_game_id` names whatever title they are in, or `null`, which is what tells "online" apart from "online but busy elsewhere". `stale` is `true` when the desktop app answered from its cache because it is offline; the list is still usable. A `-4` means the call failed — read `arcane_sdk_last_error_json` for the code.
 
 `arcane_sdk_friends_subscribe` arms the live presence feed and returns `0`, or `1` when no client is initialised. It never blocks. After it, `arcane_sdk_friend_events_json` hands you what changed:
 

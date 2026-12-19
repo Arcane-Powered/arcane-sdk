@@ -3,8 +3,6 @@ title: Cloud Saves
 description: Slot-based local and cloud-synced saves managed by the Arcane Powered desktop app.
 ---
 
-# Cloud Saves
-
 Games never talk to the cloud or object storage directly. Your game reads and writes named save slots through the Arcane Powered desktop app over loopback (`127.0.0.1:39284`). Arcane stores them atomically in a per-user, per-game folder (`<data_dir>/Arcane Powered/game-saves/<user_id>/<game_id>/`) and handles cloud synchronisation, chunking, versioning, offline queueing, and pre-launch conflict resolution.
 
 ## Limits (installed games)

@@ -60,7 +60,7 @@ public sealed class Boot : MonoBehaviour
     That writes `Assets/Plugins/Arcane/<platform>/`, and the package's importer points each binary at the platform it was built for. Build the platform you work on first — that is the one the Editor loads — and add the others with `--target` before you ship.
   </Step>
   <Step title="Set the game id for the Editor">
-    Arcane Powered sets `ARCANE_GAME_ID` and `ARCANE_USER_ID` on the game process when a player launches from their library. Nothing launches the Editor that way, so fill in your title's game id under **Project Settings ▸ Arcane Powered**. The package puts it in the process environment before it initialises, where the SDK reads it.
+    Nothing launches the Editor from a library, so fill in your title's game id under **Project Settings ▸ Arcane Powered**. The package puts it in the process environment before it initialises, where the SDK reads it.
 
     A variable already set in the environment that started the Editor wins, so a launch profile still decides. See [Local development](/concepts/local-development) for the rest of the local setup — the desktop app must be running and signed in to an account that owns the title.
   </Step>
@@ -144,7 +144,7 @@ Arcane.Lobbies.LobbyClosed     += e => ReturnToMenu();       // the host closed 
 Arcane.Lobbies.ResyncRequested += e => Refresh();            // ask, don't replay
 ```
 
-By default a lobby ends when its host leaves. Create it with `HostLeave = ArcaneHostLeave.Transfer` and the longest-standing member becomes host instead: the members get `MemberLeft` for the old host, then `HostChanged` with the new host in `e.UserId`. `Close` always ends a lobby. The coop network goes through the host, so it closes with the reason `host_changed` when the host changes: open it again on the same lobby. The state of the match is your game's business.
+Create a lobby with `HostLeave = ArcaneHostLeave.Transfer` to keep it alive when its host leaves; `HostChanged` carries the new host in `e.UserId`. Rules: [Ending a lobby](/concepts/lobbies#ending-a-lobby).
 
 Check `lobby.HostLeave` after creating: an older Arcane desktop app ignores the setting, answers `Close` and ends the lobby with its host. Some older ones also give `desktop_closed` as the reason of a host change. In a `Transfer` lobby, read it with `Arcane.Lobbies.GetAsync` before you send the player back to the menu: if it is still open, open the network again.
 
@@ -220,8 +220,5 @@ The package ships two samples, importable from the Package Manager: **Quick star
 |--------------|---------------|
 | `plugin_missing`, or "Native plugin: not loaded" in Project Settings | The binary is not in the project, or the Editor was not restarted after importing it |
 | `missing_game_id` | Nothing set `ARCANE_GAME_ID` — fill in the Editor game id in Project Settings |
-| `arcane_unavailable` | The Arcane desktop app is not running |
-| `not_owned` | The signed-in account does not own the title — grant it in the portal, or disable DRM on the title |
-| `feature_unavailable` | The desktop app predates the route the SDK asked for — update it |
 
 Full fixes for every code: [Errors](/concepts/errors).

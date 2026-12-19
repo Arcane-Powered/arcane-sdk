@@ -77,7 +77,7 @@ Can return any code in the table except `not_initialized`.
 
 `missing_game_id` and `invalid_game_id` come first, before any filesystem or network work: init reads the game id from `ARCANE_GAME_ID`, which Arcane Powered sets when it launches your game. If the cached `drm_enabled` flag is `false`, init succeeds with `DrmDisabled` and never reaches the ticket codes. When the offline check returns `ticket_missing` or `ticket_expired`, init contacts Arcane desktop (and may open it), which adds `not_owned`, `access_expired`, `not_released`, `demo_build_required`, `network_required`, `not_authenticated` and `arcane_unavailable` to the possible outcomes.
 
-The play session opened by `init` never surfaces an error. When the desktop app is missing, older than the session routes (`feature_unavailable`), or simply unhappy, tracking stays `Pending` and the SDK retries every 60 seconds. Read `client.session().tracking` if you want to know.
+The play session opened by `init` never surfaces an error; see [Session](/concepts/session).
 
 ### `ArcaneClient::refresh` / `arcane_sdk_refresh`
 
@@ -127,7 +127,7 @@ Never fail and never return a `Result`. Before the desktop app acknowledges the 
 
 ### C ABI getters
 
-`not_initialized` before `arcane_sdk_init` succeeds. See the return-code tables below.
+`not_initialized` before `arcane_sdk_init` succeeds. Return codes: [C ABI](/reference/c-abi#return-conventions).
 
 ## Status vs error
 
@@ -142,49 +142,4 @@ Both mean **launch the game**. `is_owned()` distinguishes them if you need to.
 
 ## C ABI return values
 
-Two conventions, by function kind.
-
-### Actions — `arcane_sdk_init`, `arcane_sdk_refresh`, `arcane_sdk_set_graphics`, `arcane_sdk_achievement_unlock`, `arcane_sdk_lobby_invite`, `arcane_sdk_lobby_leave`, `arcane_sdk_lobby_close`
-
-| Return | Meaning |
-|--------|---------|
-| `0` | Success |
-| `1` | Bad argument (null / non-UTF-8 string, or not initialised) |
-| `2` | `SdkError` — rendered into `err_buf` as `code: message — hint (context…)` |
-
-`arcane_sdk_init` takes no string argument and is never called before init, so it only ever returns `0` or `2`. `arcane_sdk_frame` and `arcane_sdk_shutdown` return nothing and cannot fail.
-
-### Getters — `arcane_sdk_user_id`, `arcane_sdk_game_id`, `arcane_sdk_device_hash`, `arcane_sdk_session_json`, `arcane_sdk_achievements_json`, `arcane_sdk_friends_json`, `arcane_sdk_lobby_create`, `arcane_sdk_lobby_join_code`, `arcane_sdk_lobby_join`, `arcane_sdk_launch_join_code`, `arcane_sdk_lobby_events_json`, `arcane_sdk_last_error_json`
-
-| Return | Meaning |
-|--------|---------|
-| `>= 0` | Bytes written, excluding the NUL terminator |
-| `-1` | Not initialised |
-| `-2` | Null buffer or zero length |
-| `-3` | Buffer too small — the buffer is left as an empty string, never truncated |
-| `-4` | Value not available (for example no `user_id` known yet, or the achievement list could not be fetched — read `arcane_sdk_last_error_json` for why) |
-
-`arcane_sdk_lobby_events_json` drains its queue **only** once the JSON is in your buffer: a `-3` leaves every event queued for a retry with a bigger buffer.
-
-`arcane_sdk_ownership` returns `0` (owned), `1` (DRM disabled) or `-1` (not initialised). `arcane_sdk_ticket_expires_at` and `arcane_sdk_checked_at` return a Unix timestamp or `-1`. `arcane_sdk_achievement_is_unlocked` returns `1`, `0`, `-1` (not initialised), `-2` (null / non-UTF-8 key) or `-4` (nothing cached for that key).
-
-### Structured errors in C
-
-`arcane_sdk_last_error_json` gives the full error for engines that want to render it:
-
-```c
-char json[1024];
-if (arcane_sdk_last_error_json(json, sizeof(json)) > 0) {
-  /* {"code":"not_owned","message":"…","hint":"…","retryable":false,
-      "context":{"detail":"…"}} */
-}
-```
-
-```c
-char err[512];
-if (arcane_sdk_init(err, sizeof(err)) != 0) {
-  /* err starts with the code: "missing_game_id: …", "not_owned: …" */
-}
-```
-
-Per-function notes: [C ABI](/reference/c-abi).
+Return values, buffer rules and `arcane_sdk_last_error_json`: [C ABI](/reference/c-abi#return-conventions).

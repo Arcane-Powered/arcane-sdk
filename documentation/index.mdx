@@ -13,7 +13,7 @@ For launch, you do two things:
 1. Link the SDK
 2. Build an `ArcaneClient`
 
-That is the default path. You pass nothing to `init`: Arcane Powered hands your game process the **game id** of your title in `ARCANE_GAME_ID` and the signed-in account in `ARCANE_USER_ID` when it launches the game. Building the client *is* the ownership check — unless the cached `drm_enabled` flag is `false`, in which case it succeeds without a ticket. When a ticket is missing or expired, init asks the Arcane desktop app to refresh (and may open Arcane). You do not wire a separate ownership step.
+That is the default path. You pass nothing to `init`. Building the client *is* the ownership check — unless the cached `drm_enabled` flag is `false`, in which case it succeeds without a ticket. When a ticket is missing or expired, init asks the Arcane desktop app to refresh (and may open Arcane). You do not wire a separate ownership step.
 
 The client then holds what your game needs for the rest of the session — the signed-in `user_id`, that `game_id`, the ownership status, the device fingerprint — so nothing downstream has to pass the id around.
 
@@ -46,10 +46,4 @@ The client then holds what your game needs for the rest of the session — the s
 
 ## Game id
 
-Each title has a **game id** in the Arcane portal. You never pass it to `ArcaneClient::init`: Arcane Powered sets it in `ARCANE_GAME_ID` on the game process, and `game_id()` reports that value. You only reach for the portal value during [local development](/concepts/local-development), when you start the game yourself and set the variable by hand.
-
-The id identifies your game to Arcane Powered — it is not a hand-picked slug or package name, and it is not a secret: it names your title, and ownership is proven by the signed ticket the SDK checks, never by knowing the id.
-
-## Shipped today
-
-Ownership is the first platform surface in this crate. More Arcane Powered capabilities land in the same SDK as they ship — one dependency, one integration story.
+Each title has a **game id** in the portal. Arcane Powered passes it to your game in `ARCANE_GAME_ID`; you never pass it to `init`. See [Ownership](/concepts/ownership#game-id).

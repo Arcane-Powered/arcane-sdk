@@ -35,7 +35,7 @@ The network is a star around the lobby host. The host's game reaches every membe
 | Host | One member | `Peer::Index(n)`, the number from `PeerConnected` |
 | Host | Every member | `Peer::All` |
 
-A member's `Peer::All` reaches the host alone. To relay a member's message to the others, have the host send it on. When the host leaves, the lobby closes with its network, or, for a lobby created with `HostLeave::Transfer`, passes to another member and the network closes with the reason `host_changed`: open it again on the same lobby. The state of the match is the game's own business.
+A member's `Peer::All` reaches the host alone. To relay a member's message to the others, have the host send it on. On a host change the network closes with the reason `host_changed`: open it again on the same lobby. The state of the match is the game's own business.
 
 ## Two channels
 
@@ -119,5 +119,3 @@ Details: [C ABI](/reference/c-abi).
 ## Next steps
 
 - [Lobbies](/concepts/lobbies) — create, join and invite before you open the network
-- [Errors](/concepts/errors) — every code, and its fix
-- [Rust API](/reference/rust-api) · [C ABI](/reference/c-abi)
