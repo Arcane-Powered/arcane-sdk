@@ -1,0 +1,17 @@
+name: Rebuild docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'documentation/**'
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.CLOUDFLARE_DOCS_DEPLOY_HOOK != '' }}
+    steps:
+      - name: Trigger Cloudflare Pages build
+        env:
+          HOOK_URL: ${{ secrets.CLOUDFLARE_DOCS_DEPLOY_HOOK }}
+        run: curl -fsS -X POST "$HOOK_URL"

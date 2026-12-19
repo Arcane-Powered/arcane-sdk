@@ -1,0 +1,81 @@
+{
+  "tabs": [
+    {
+      "tab": "SDK",
+      "groups": [
+        {
+          "group": "Getting started",
+          "pages": [
+            "index",
+            "get-the-sdk",
+            "quickstart",
+            "contributing"
+          ]
+        },
+        {
+          "group": "Concepts",
+          "pages": [
+            "concepts/client",
+            "concepts/local-development",
+            "concepts/ownership",
+            "concepts/session",
+            "concepts/achievements",
+            "concepts/saves",
+            "concepts/friends",
+            "concepts/lobbies",
+            "concepts/coop-network",
+            "concepts/errors"
+          ]
+        },
+        {
+          "group": "Engines",
+          "pages": [
+            "engines/unity",
+            "engines/unreal",
+            "engines/web"
+          ]
+        },
+        {
+          "group": "Reference",
+          "pages": [
+            "reference/rust-api",
+            "reference/c-abi"
+          ]
+        }
+      ]
+    },
+    {
+      "tab": "Publisher portal",
+      "groups": [
+        {
+          "group": "Getting started",
+          "pages": [
+            "portal/index",
+            "portal/publish-your-game"
+          ]
+        },
+        {
+          "group": "Your studio",
+          "pages": [
+            "portal/studio"
+          ]
+        },
+        {
+          "group": "Your game",
+          "pages": [
+            "portal/store-page",
+            "portal/builds",
+            "portal/review"
+          ]
+        },
+        {
+          "group": "Selling",
+          "pages": [
+            "portal/storefronts",
+            "portal/selling-tools"
+          ]
+        }
+      ]
+    }
+  ]
+}

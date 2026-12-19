@@ -1,14 +1,11 @@
-> For Mintlify product knowledge (components, configuration, writing standards),
-> install the Mintlify skill: `bunx skills add https://mintlify.com/docs`
-
 # Documentation project instructions
 
 ## About this project
 
 - Docs for **Arcane SDK** (`arcane-sdk`), the native bridge between games and Arcane Powered
 - Position the SDK as full platform integration (not “DRM-only”); document ownership as the first shipped surface
-- Site root is this `documentation/` directory (`docs.json` here)
-- Preview locally with: `bunx mint dev` (from this directory)
+- Navigation lives in `sidebar.json` in this `documentation/` directory
+- Built into `docs.arcane-powered.com` from `arcane-powered-mvp/docs`; preview locally with `SDK_DOCS_DIR=$(pwd)/documentation bun run --filter @arcane/docs dev` from `arcane-powered-mvp`
 - Prefer Bun over npm/pnpm for CLI tooling in this repo
 
 ## Terminology
