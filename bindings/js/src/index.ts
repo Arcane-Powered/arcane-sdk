@@ -233,8 +233,13 @@ class Bridge implements Transport {
 				resolve: resolve as (value: unknown) => void,
 				reject,
 			});
-			for (const origin of candidates) {
-				this.target.postMessage({ arcane: PROTOCOL, id, method: "hello", params: null }, origin);
+			try {
+				for (const origin of candidates) {
+					this.target.postMessage({ arcane: PROTOCOL, id, method: "hello", params: null }, origin);
+				}
+			} catch (error) {
+				this.pending.delete(id);
+				reject(error);
 			}
 		});
 	}
@@ -253,7 +258,12 @@ class Bridge implements Transport {
 		const origin = this.hostOrigin;
 		return new Promise((resolve, reject) => {
 			this.pending.set(id, { method, resolve, reject });
-			this.target.postMessage({ arcane: PROTOCOL, id, method, params: params ?? null }, origin);
+			try {
+				this.target.postMessage({ arcane: PROTOCOL, id, method, params: params ?? null }, origin);
+			} catch (error) {
+				this.pending.delete(id);
+				reject(error);
+			}
 		});
 	}
 

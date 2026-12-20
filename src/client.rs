@@ -97,12 +97,12 @@ impl ArcaneClient {
     /// rest of the session.
     ///
     /// 1. Reads and validates `ARCANE_GAME_ID`.
-    /// 2. If the cached `drm_enabled` flag is `false`, returns immediately with
-    ///    [`OwnershipStatus::DrmDisabled`] — no ticket required.
-    /// 3. Otherwise verifies the cached ownership ticket offline.
-    /// 4. If the ticket is missing or expired, asks Arcane desktop to refresh
+    /// 2. Verifies the cached ownership ticket offline. A title with DRM off is
+    ///    still given a signed ticket (`drm: false`, `own: true`), which yields
+    ///    [`OwnershipStatus::DrmDisabled`]; no ticket is `ticket_missing`.
+    /// 3. If the ticket is missing or expired, asks Arcane desktop to refresh
     ///    (opening the app via deep link when needed), then re-verifies.
-    /// 5. Opens the play session and starts the `arcane-session` thread.
+    /// 4. Opens the play session and starts the `arcane-session` thread.
     ///
     /// The session never blocks or fails init: if the Arcane desktop app cannot
     /// be reached, tracking stays [`TrackingState::Pending`] and the thread
@@ -142,7 +142,7 @@ impl ArcaneClient {
         }
 
         match refresh_ownership_via_desktop(game_id) {
-            Ok(_outcome) => Self::after_refresh(game_id),
+            Ok(()) => Self::after_refresh(game_id),
             // The desktop is running and answered; it simply could not reach the
             // cloud. This is the case the cache exists for.
             Err(err) if err.is_cloud_unreachable() => Self::from_cached_ticket(game_id)
@@ -156,7 +156,6 @@ impl ArcaneClient {
         check_ownership_offline(game_id).map(|check| Self::from_check(game_id, check))
     }
 
-    /// The offline path: whatever signed ticket the last launch left on disk.
     fn from_cached_ticket(game_id: &str) -> Result<Self, SdkError> {
         check_ownership_offline(game_id).map(|check| Self::from_check(game_id, check))
     }
@@ -188,7 +187,7 @@ impl ArcaneClient {
             .with_context("env", OFFLINE_ONLY_ENV));
         }
 
-        let _outcome = refresh_ownership_via_desktop(&self.game_id)?;
+        refresh_ownership_via_desktop(&self.game_id)?;
 
         let mut next = check_ownership_offline(&self.game_id)
             .map(|check| Self::from_check(&self.game_id, check))?;

@@ -61,8 +61,8 @@ pub(crate) struct OwnershipTicketClaims {
 }
 
 /// A ticket that passed every check, and the fingerprint it turned out to be
-/// bound to — which of this machine's fingerprints matched, or empty for a
-/// signed DRM-off ticket when no local fingerprint file is present.
+/// bound to — which of this machine's fingerprints matched, not whichever one
+/// happens to be listed first.
 #[derive(Debug, Clone)]
 pub(crate) struct VerifiedTicket {
     pub claims: OwnershipTicketClaims,
@@ -150,8 +150,6 @@ fn load_decoding_key(kid: Option<&str>) -> Result<DecodingKey, SdkError> {
     })
 }
 
-/// Verify `jwt` against `game_id`, `expected_account`, optional `mid`, and (for
-/// DRM-enabled titles) the fingerprints this machine can present.
 pub(crate) fn verify_ticket(
     jwt: &str,
     game_id: &str,
@@ -221,17 +219,27 @@ pub(crate) fn verify_ticket(
     if let Some(ref mid) = claims.mid {
         let expected_mid = mid.trim();
         if !expected_mid.is_empty() {
-            let live = live_machine_hash();
-            if live
-                .as_deref()
-                .is_none_or(|h| !h.eq_ignore_ascii_case(expected_mid))
-            {
-                return Err(SdkError::device_mismatch(
-                    "This ownership ticket is bound to a different machine.",
-                )
-                .with_hint("Refresh ownership on this machine via Arcane desktop while online."));
+            if let Some(live) = live_machine_hash() {
+                if !live.eq_ignore_ascii_case(expected_mid) {
+                    return Err(SdkError::device_mismatch(
+                        "This ownership ticket is bound to a different machine.",
+                    )
+                    .with_hint(
+                        "Refresh ownership on this machine via Arcane desktop while online.",
+                    ));
+                }
             }
         }
+    }
+
+    if !claims.own {
+        return Err(
+            SdkError::ticket_invalid("The ticket does not assert ownership.")
+                .with_hint(
+                    "Refresh via Arcane desktop; the account may have lost access to this title.",
+                )
+                .with_context("game_id", game_id),
+        );
     }
 
     if claims.drm == Some(false) {
@@ -243,16 +251,6 @@ pub(crate) fn verify_ticket(
             claims,
             device_hash,
         });
-    }
-
-    if !claims.own {
-        return Err(
-            SdkError::ticket_invalid("The ticket does not assert ownership.")
-                .with_hint(
-                    "Refresh via Arcane desktop; the account may have lost access to this title.",
-                )
-                .with_context("game_id", game_id),
-        );
     }
 
     let local_devices = local_devices?;

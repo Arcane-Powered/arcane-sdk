@@ -198,7 +198,7 @@ fn sign_jwt(
     let mut claims = json!({
         "sub": sub,
         "gid": gid,
-        "own": drm_enabled,
+        "own": true,
         "drm": drm_enabled,
         "iat": now - 60,
         "nbf": now - 60,

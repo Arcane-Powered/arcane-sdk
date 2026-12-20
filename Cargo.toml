@@ -1,7 +1,8 @@
 [package]
 name = "arcane-sdk"
-version = "0.20.1"
+version = "0.21.0"
 edition = "2021"
+rust-version = "1.82"
 description = "Arcane Powered game SDK core (ownership tickets, DRM checks)"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
@@ -27,6 +28,9 @@ jsonwebtoken = { version = "9", default-features = false, features = ["use_pem"]
 ureq = { version = "2", default-features = false }
 open = "5"
 base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
 
 [features]
 dev-overrides = []

@@ -178,10 +178,13 @@ Two things follow for the desktop app:
 Two behaviours worth knowing:
 
 - `ok: false` **with** `drm_enabled: true` → the SDK fails with `ticket_invalid`.
-- `ok: false` **with** `drm_enabled: false` → treated as success. There is no
-  ticket to mint, so nothing failed. (This matches the pre-0.4 SDK.)
-- When `drm_enabled` is `false` and no ticket file appears on disk afterwards,
-  the SDK now resolves to `DrmDisabled` instead of failing with `ticket_missing`.
+- `ok: false` **with** `drm_enabled: false` → treated as success.
+- A title with DRM off is **not** trusted from `flags/{game_id}.json` alone. The
+  desktop must also write a signed ticket whose claims are `own: true` and
+  `drm: false`; the SDK verifies it like any other ticket and then resolves to
+  `DrmDisabled`. With no such ticket the SDK fails with `ticket_missing`. A
+  ticket with `drm: false` and `own: false` is rejected. This needs the desktop
+  and backend of arcane-powered-mvp#427.
 
 ### Failure (non-2xx)
 
@@ -329,6 +332,17 @@ variable is set and a JSON content type on every POST; a refused token reads as
 
 The last four are developer/QA overrides and must never be set by a shipped game.
 The first three are the launch environment, and are expected in production.
+
+The four overrides are compiled in only with the `dev-overrides` cargo feature.
+A normal build ignores them, so setting them in production has no effect.
+
+The `dev` claim is the machine hash `hex(sha256("arcane-machine-v1:" + id)[..16])`
+where `id` is the trimmed OS machine id: `/etc/machine-id` (then
+`/var/lib/dbus/machine-id`) on Linux, the `IOPlatformUUID` from `ioreg` on macOS,
+`HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` on Windows. A Windows
+process running under Wine or Proton uses the host Linux id, read from
+`Z:\etc\machine-id`. When the id cannot be read the check is skipped rather than
+blocking the player.
 
 ---
 
@@ -691,7 +705,7 @@ ticket bound to it keep passing long after the key was gone.
 | Lists fingerprints, none matching `dev` | `device_mismatch`, with both sides in the error context. |
 | Absent | `device_mismatch`, naming the account and the path it looked at. |
 | Present but no `kind` this SDK can rehash | `device_mismatch` — never an empty candidate set treated as a match. |
-| Absent, and `drm_enabled` is `false` | Not an error. `device_hash()` is empty and nothing depends on it. |
+| Absent, and the ticket is a signed `drm: false` one | Not an error. `device_hash()` is empty and nothing depends on it. |
 
 `{user_id}` names a file, so the SDK validates it as `[A-Za-z0-9-]{1,256}`
 before building the path — a ticket file naming a traversal sequence cannot

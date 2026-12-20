@@ -13,7 +13,7 @@ For launch, you do two things:
 1. Link the SDK
 2. Build an `ArcaneClient`
 
-That is the default path. You pass nothing to `init`: Arcane Powered hands your game process the **game id** of your title in `ARCANE_GAME_ID` and the signed-in account in `ARCANE_USER_ID` when it launches the game. Building the client *is* the ownership check — unless the cached `drm_enabled` flag is `false`, in which case it succeeds without a ticket. When a ticket is missing or expired, init asks the Arcane desktop app to refresh (and may open Arcane). You do not wire a separate ownership step.
+That is the default path. You pass nothing to `init`: Arcane Powered hands your game process the **game id** of your title in `ARCANE_GAME_ID` and the signed-in account in `ARCANE_USER_ID` when it launches the game. Building the client *is* the ownership check — unless the title has DRM off, in which case the desktop app provides a signed `drm: false` ticket and init succeeds with `DrmDisabled`. When a ticket is missing or expired, init asks the Arcane desktop app to refresh (and may open Arcane). You do not wire a separate ownership step.
 
 The client then holds what your game needs for the rest of the session — the signed-in `user_id`, that `game_id`, the ownership status, the device fingerprint — so nothing downstream has to pass the id around.
 

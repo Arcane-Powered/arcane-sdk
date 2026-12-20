@@ -40,7 +40,7 @@ Everything learned along the way — `user_id`, ticket expiry — is kept on the
 
 1. Resolves the ticket for the **signed-in account** (see below)
 2. Rejects clock rollback vs `last_seen_wall_time`
-3. If `drm_enabled` on the ticket file is false → `DrmDisabled`
+3. If the ticket is signed with `drm: false` and `own: true` → `DrmDisabled`. A title with DRM off needs such a ticket from the desktop app; without one init fails with `ticket_missing`
 4. Ensures the ticket string is non-empty
 5. Verifies the JWT (ES256, issuer `arcane-drm`, audience `arcane-game-sdk`)
 6. Requires the `dev` claim to name a fingerprint this machine can present

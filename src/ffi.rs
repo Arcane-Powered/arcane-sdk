@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_longlong};
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use serde::Deserialize;
@@ -68,6 +69,7 @@ pub const ARCANE_NET_PEER_ALL: u16 = 0xFFFF;
 const MAX_FFI_SLICE_LEN: usize = 64 * 1024 * 1024;
 
 static CLIENT: RwLock<Option<ArcaneClient>> = RwLock::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     static LAST_ERROR: std::cell::RefCell<Option<SdkError>> = const { std::cell::RefCell::new(None) };
 }
@@ -111,8 +113,6 @@ fn write_str(value: &str, buf: *mut c_char, len: usize) -> c_int {
     written
 }
 
-/// Write an error into the caller's buffer, truncating on a valid UTF-8 boundary
-/// rather than failing — a partial diagnostic still beats none.
 fn write_err(err: &SdkError, buf: *mut c_char, len: usize) {
     store_error(err);
     if buf.is_null() || len == 0 {
@@ -138,8 +138,13 @@ fn write_err(err: &SdkError, buf: *mut c_char, len: usize) {
 /// shares the session and the achievement cache, so updates still land on the
 /// singleton.
 fn client_snapshot() -> Option<ArcaneClient> {
+    client_snapshot_with_generation().map(|(client, _)| client)
+}
+
+fn client_snapshot_with_generation() -> Option<(ArcaneClient, u64)> {
     let guard = CLIENT.read().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().cloned()
+    let generation = GENERATION.load(Ordering::SeqCst);
+    guard.as_ref().cloned().map(|client| (client, generation))
 }
 
 /// Read a client field, or return the appropriate negative code.
@@ -217,6 +222,7 @@ pub unsafe extern "C" fn arcane_sdk_init(err_buf: *mut c_char, err_len: usize) -
         Ok(client) => {
             let old = {
                 let mut guard = CLIENT.write().unwrap_or_else(|e| e.into_inner());
+                GENERATION.fetch_add(1, Ordering::SeqCst);
                 guard.replace(client)
             };
             drop(old);
@@ -241,7 +247,7 @@ pub unsafe extern "C" fn arcane_sdk_init(err_buf: *mut c_char, err_len: usize) -
 #[no_mangle]
 pub unsafe extern "C" fn arcane_sdk_refresh(err_buf: *mut c_char, err_len: usize) -> c_int {
     guard_action(err_buf, err_len, || {
-        let Some(mut client) = client_snapshot() else {
+        let Some((mut client, generation)) = client_snapshot_with_generation() else {
             let err = SdkError::not_initialized("The Arcane SDK client is not initialised.")
                 .with_hint(
                     "Call arcane_sdk_init once at launch before calling arcane_sdk_refresh.",
@@ -253,10 +259,10 @@ pub unsafe extern "C" fn arcane_sdk_refresh(err_buf: *mut c_char, err_len: usize
             Ok(_) => {
                 let old = {
                     let mut guard = CLIENT.write().unwrap_or_else(|e| e.into_inner());
-                    if guard.is_some() {
+                    if guard.is_some() && GENERATION.load(Ordering::SeqCst) == generation {
                         guard.replace(client)
                     } else {
-                        Some(client)
+                        None
                     }
                 };
                 drop(old);
@@ -279,7 +285,11 @@ pub unsafe extern "C" fn arcane_sdk_refresh(err_buf: *mut c_char, err_len: usize
 #[no_mangle]
 pub extern "C" fn arcane_sdk_shutdown() {
     guard((), || {
-        let client = { CLIENT.write().unwrap_or_else(|e| e.into_inner()).take() };
+        let client = {
+            let mut guard = CLIENT.write().unwrap_or_else(|e| e.into_inner());
+            GENERATION.fetch_add(1, Ordering::SeqCst);
+            guard.take()
+        };
         if let Some(client) = client {
             client.shutdown();
         }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+#include <atomic>
 #include "ArcaneSubsystem.h"
 #include "ArcanePoweredModule.h"
 
@@ -1176,6 +1177,8 @@ void UArcaneSubsystem::PumpLobbyEvents()
 
 // ── Coop Network ────────────────────────────────────────────────────────────
 
+static std::atomic<uint32> GNetGeneration{0};
+
 bool UArcaneSubsystem::OpenNet(const FString& LobbyId, bool bAllowRelay, FArcaneError& OutError)
 {
 	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
@@ -1185,6 +1188,7 @@ bool UArcaneSubsystem::OpenNet(const FString& LobbyId, bool bAllowRelay, FArcane
 		ANSICHAR ErrBuf[1024] = {0};
 		if (Mod.ArcaneNetOpen(TCHAR_TO_UTF8(*LobbyId), bAllowRelay ? 1 : 0, ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
 		{
+			++GNetGeneration;
 			OutError = FArcaneError::Ok();
 			bOk = true;
 			return;
@@ -1232,6 +1236,7 @@ void UArcaneSubsystem::CloseNet()
 	{
 		FArcanePoweredModule::Get().WithNativeReadLock([](const FArcanePoweredModule& Mod)
 		{
+			++GNetGeneration;
 			Mod.ArcaneNetClose();
 		});
 	}
@@ -1253,6 +1258,7 @@ void UArcaneSubsystem::PumpNetMessages()
 	if (!OnNetMessage.IsBound() || !FArcanePoweredModule::IsAvailable()) return;
 
 	TArray<FArcaneNetMessage> Messages;
+	const uint32 Generation = GNetGeneration.load();
 	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
 		if (Mod.ArcaneIsInitialized == nullptr || Mod.ArcaneIsInitialized() != 1 || Mod.ArcaneNetIsOpen() != 1)
@@ -1284,6 +1290,10 @@ void UArcaneSubsystem::PumpNetMessages()
 
 	for (const FArcaneNetMessage& Msg : Messages)
 	{
+		if (GNetGeneration.load() != Generation)
+		{
+			break;
+		}
 		OnNetMessage.Broadcast(Msg);
 	}
 }

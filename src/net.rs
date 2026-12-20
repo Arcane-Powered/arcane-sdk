@@ -255,11 +255,19 @@ impl Link {
         let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
         if !inbox.closed {
             while inbox.events.len() >= MAX_INBOX_EVENTS {
-                if let Some(pos) = inbox
+                let victim = inbox
                     .events
                     .iter()
-                    .position(|(_, ev)| !matches!(ev, NetEvent::Closed { .. }))
-                {
+                    .position(|(_, ev)| matches!(ev, NetEvent::Quality { .. }))
+                    .or_else(|| {
+                        inbox.events.iter().position(|(_, ev)| {
+                            !matches!(
+                                ev,
+                                NetEvent::Closed { .. } | NetEvent::PeerDisconnected { .. }
+                            )
+                        })
+                    });
+                if let Some(pos) = victim {
                     inbox.events.remove(pos);
                 } else {
                     break;

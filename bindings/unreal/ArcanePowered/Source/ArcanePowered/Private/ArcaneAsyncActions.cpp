@@ -58,6 +58,7 @@ void UArcaneUnlockAchievementAsync::Activate()
 	TWeakObjectPtr<UArcaneUnlockAchievementAsync> Self(this);
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, KeyCopy]()
 	{
+		if (!Self.IsValid()) return;
 		FArcaneError Err;
 		const bool bOk = UArcaneSubsystem::UnlockAchievementNative(KeyCopy, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, Err]()
@@ -92,6 +93,7 @@ void UArcaneListAchievementsAsync::Activate()
 	TWeakObjectPtr<UArcaneListAchievementsAsync> Self(this);
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self]()
 	{
+		if (!Self.IsValid()) return;
 		TArray<FArcaneAchievement> List;
 		FArcaneError Err;
 		const bool bOk = UArcaneSubsystem::ListAchievementsNative(List, Err);
@@ -131,6 +133,7 @@ void UArcaneWriteSaveAsync::Activate()
 	TWeakObjectPtr<UArcaneWriteSaveAsync> Self(this);
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, SlotCopy, TextCopy]()
 	{
+		if (!Self.IsValid()) return;
 		FArcaneError Err;
 		const bool bOk = UArcaneSubsystem::WriteSaveStringNative(SlotCopy, TextCopy, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, Err]()
@@ -167,6 +170,7 @@ void UArcaneReadSaveAsync::Activate()
 	TWeakObjectPtr<UArcaneReadSaveAsync> Self(this);
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, SlotCopy]()
 	{
+		if (!Self.IsValid()) return;
 		FString Text;
 		bool bFound = false;
 		FArcaneError Err;
@@ -203,6 +207,7 @@ void UArcaneListSavesAsync::Activate()
 	TWeakObjectPtr<UArcaneListSavesAsync> Self(this);
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self]()
 	{
+		if (!Self.IsValid()) return;
 		TArray<FArcaneSaveSlot> Slots;
 		FArcaneError Err;
 		const bool bOk = UArcaneSubsystem::ListSavesNative(Slots, Err);
@@ -238,6 +243,7 @@ void UArcaneListFriendsAsync::Activate()
 	TWeakObjectPtr<UArcaneListFriendsAsync> Self(this);
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self]()
 	{
+		if (!Self.IsValid()) return;
 		TArray<FArcaneFriend> Friends;
 		FArcaneError Err;
 		const bool bOk = UArcaneSubsystem::ListFriendsNative(Friends, Err);
@@ -279,6 +285,7 @@ void UArcaneCreateLobbyAsync::Activate()
 	TWeakObjectPtr<UArcaneCreateLobbyAsync> Self(this);
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, MaxP, Vis, PayloadCopy]()
 	{
+		if (!Self.IsValid()) return;
 		FArcaneLobby Lobby;
 		FArcaneError Err;
 		const bool bOk = UArcaneSubsystem::CreateLobbyNative(MaxP, Vis, PayloadCopy, Lobby, Err);
@@ -318,6 +325,7 @@ void UArcaneJoinLobbyByCodeAsync::Activate()
 	TWeakObjectPtr<UArcaneJoinLobbyByCodeAsync> Self(this);
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, CodeCopy, PayloadCopy]()
 	{
+		if (!Self.IsValid()) return;
 		FArcaneLobby Lobby;
 		FArcaneError Err;
 		const bool bOk = UArcaneSubsystem::JoinLobbyByCodeNative(CodeCopy, PayloadCopy, Lobby, Err);

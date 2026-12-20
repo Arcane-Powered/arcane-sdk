@@ -45,9 +45,6 @@ pub(crate) struct HealthResponse {
     pub ok: bool,
     #[serde(default)]
     pub authenticated: bool,
-    /// Added by newer Arcane desktop builds; absent on older ones.
-    #[serde(default)]
-    pub user_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,23 +52,6 @@ struct OwnershipRefreshOk {
     ok: bool,
     #[serde(default)]
     drm_enabled: bool,
-    /// Added by newer Arcane desktop builds; absent on older ones.
-    #[serde(default)]
-    user_id: Option<String>,
-    /// Echo of the game id in the request path. Read for diagnostics only — the
-    /// SDK already knows the id it read from `ARCANE_GAME_ID`.
-    #[serde(default)]
-    #[allow(dead_code)]
-    game_id: Option<String>,
-}
-
-/// What a successful refresh told us. Every field beyond `drm_enabled` is
-/// best-effort — an older desktop leaves them `None` and the SDK still works.
-#[derive(Debug, Clone, Default)]
-#[allow(dead_code)]
-pub(crate) struct RefreshOutcome {
-    pub drm_enabled: bool,
-    pub user_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -686,7 +666,7 @@ fn unknown_desktop_error(body: &SdkErrorBody) -> SdkError {
 }
 
 /// Ask the desktop to refresh (or issue) an ownership ticket for `game_id`.
-pub(crate) fn refresh_ownership_via_desktop(game_id: &str) -> Result<RefreshOutcome, SdkError> {
+pub(crate) fn refresh_ownership_via_desktop(game_id: &str) -> Result<(), SdkError> {
     let health = ensure_arcane_desktop(game_id)?;
 
     if !health.ok {
@@ -721,10 +701,7 @@ pub(crate) fn refresh_ownership_via_desktop(game_id: &str) -> Result<RefreshOutc
         .with_context("game_id", game_id));
     }
 
-    Ok(RefreshOutcome {
-        drm_enabled: parsed.drm_enabled,
-        user_id: parsed.user_id.or(health.user_id),
-    })
+    Ok(())
 }
 
 fn refresh_error(call: DesktopCall) -> SdkError {
@@ -786,7 +763,6 @@ mod tests {
             assert_eq!(err.code(), wire);
             assert!(err.hint().is_some());
             assert!(!err.is_retryable());
-            assert!(!err.should_refresh_via_desktop());
         }
     }
 

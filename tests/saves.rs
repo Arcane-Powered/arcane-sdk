@@ -31,7 +31,7 @@ fn write_signed_drm_off(root: &std::path::Path, user_id: &str, game_id: &str) {
     let claims = json!({
         "sub": user_id,
         "gid": game_id,
-        "own": false,
+        "own": true,
         "drm": false,
         "iat": now - 60,
         "nbf": now - 60,

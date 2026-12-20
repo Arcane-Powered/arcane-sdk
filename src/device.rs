@@ -13,7 +13,7 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::error::SdkError;
@@ -111,8 +111,6 @@ fn hash_fingerprint(fingerprint: &Fingerprint) -> Option<String> {
     Some(hex::encode(&digest[..16]))
 }
 
-/// Stable OS machine identifier hash (`hex(sha256("arcane-machine-v1:" + id)[..16])`).
-/// Must stay in exact parity with `arcane-powered-desktop/src-tauri/src/drm_tickets.rs::live_machine_hash`.
 pub(crate) fn live_machine_hash() -> Option<String> {
     let raw = read_os_machine_id()?;
     let trimmed = raw.trim();
@@ -135,49 +133,45 @@ fn read_os_machine_id() -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn read_os_machine_id() -> Option<String> {
-    let out = std::process::Command::new("ioreg")
-        .args(["-rd1", "-c", "IOPlatformExpertDevice"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    for line in text.lines() {
-        if line.contains("IOPlatformUUID") {
-            let value = line.split('=').nth(1)?.trim().trim_matches('"');
-            if !value.is_empty() {
-                return Some(value.to_string());
+    static CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let out = std::process::Command::new("ioreg")
+                .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
             }
-        }
-    }
-    None
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if line.contains("IOPlatformUUID") {
+                    let value = line.split('=').nth(1)?.trim().trim_matches('"');
+                    if !value.is_empty() {
+                        return Some(value.to_string());
+                    }
+                }
+            }
+            None
+        })
+        .clone()
 }
 
 #[cfg(target_os = "windows")]
 fn read_os_machine_id() -> Option<String> {
-    let out = std::process::Command::new("reg")
-        .args([
-            "query",
-            r"HKLM\SOFTWARE\Microsoft\Cryptography",
-            "/v",
-            "MachineGuid",
-        ])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
+    use winreg::RegKey;
+
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    if hklm.open_subkey_with_flags(r"Software\Wine", KEY_READ).is_ok() {
+        return fs::read_to_string(r"Z:\etc\machine-id")
+            .or_else(|_| fs::read_to_string(r"Z:\var\lib\dbus\machine-id"))
+            .ok();
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    for line in text.lines() {
-        if line.contains("MachineGuid") {
-            let value = line.split_whitespace().last()?;
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    None
+    hklm.open_subkey_with_flags(r"SOFTWARE\Microsoft\Cryptography", KEY_READ | KEY_WOW64_64KEY)
+        .ok()?
+        .get_value::<String, _>("MachineGuid")
+        .ok()
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -211,21 +205,9 @@ pub(crate) fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(crate) struct CachedTicketFile {
     pub ticket: String,
-    #[allow(dead_code)]
-    pub cached_at: String,
-    #[allow(dead_code)]
-    pub expires_at: String,
-    #[allow(dead_code)]
-    pub game_id: String,
-    #[allow(dead_code)]
-    pub user_id: String,
-    #[allow(dead_code)]
-    pub device_hash: String,
-    #[allow(dead_code)]
-    pub drm_enabled: bool,
     #[serde(default)]
     pub last_seen_wall_time: Option<i64>,
 }
