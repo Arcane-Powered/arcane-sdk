@@ -157,21 +157,40 @@ fn read_os_machine_id() -> Option<String> {
         .clone()
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_machine_id(
+    under_wine: bool,
+    read_wine_file: impl Fn(&str) -> Option<String>,
+    machine_guid: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if under_wine {
+        let host = [r"Z:\etc\machine-id", r"Z:\var\lib\dbus\machine-id"]
+            .iter()
+            .find_map(|path| read_wine_file(path).filter(|v| !v.trim().is_empty()));
+        if host.is_some() {
+            return host;
+        }
+    }
+    machine_guid()
+}
+
 #[cfg(target_os = "windows")]
 fn read_os_machine_id() -> Option<String> {
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
     use winreg::RegKey;
 
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    if hklm.open_subkey_with_flags(r"Software\Wine", KEY_READ).is_ok() {
-        return fs::read_to_string(r"Z:\etc\machine-id")
-            .or_else(|_| fs::read_to_string(r"Z:\var\lib\dbus\machine-id"))
-            .ok();
-    }
-    hklm.open_subkey_with_flags(r"SOFTWARE\Microsoft\Cryptography", KEY_READ | KEY_WOW64_64KEY)
-        .ok()?
-        .get_value::<String, _>("MachineGuid")
-        .ok()
+    let under_wine = hklm.open_subkey_with_flags(r"Software\Wine", KEY_READ).is_ok();
+    windows_machine_id(
+        under_wine,
+        |path| fs::read_to_string(path).ok(),
+        || {
+            hklm.open_subkey_with_flags(r"SOFTWARE\Microsoft\Cryptography", KEY_READ | KEY_WOW64_64KEY)
+                .ok()?
+                .get_value::<String, _>("MachineGuid")
+                .ok()
+        },
+    )
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -215,6 +234,30 @@ pub(crate) struct CachedTicketFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wine_uses_the_host_id_when_readable() {
+        let id = windows_machine_id(
+            true,
+            |p| (p == r"Z:\var\lib\dbus\machine-id").then(|| "host\n".to_string()),
+            || Some("guid".into()),
+        );
+        assert_eq!(id.as_deref(), Some("host\n"));
+    }
+
+    #[test]
+    fn wine_without_a_readable_host_id_falls_back_to_machine_guid() {
+        let id = windows_machine_id(true, |_| None, || Some("guid".into()));
+        assert_eq!(id.as_deref(), Some("guid"));
+        let blank = windows_machine_id(true, |_| Some("  ".into()), || Some("guid".into()));
+        assert_eq!(blank.as_deref(), Some("guid"));
+    }
+
+    #[test]
+    fn native_windows_ignores_the_wine_files() {
+        let id = windows_machine_id(false, |_| Some("host".into()), || Some("guid".into()));
+        assert_eq!(id.as_deref(), Some("guid"));
+    }
 
     #[test]
     fn account_key_fpr_hashes_the_decoded_bytes() {

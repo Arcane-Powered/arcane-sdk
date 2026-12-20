@@ -233,13 +233,20 @@ class Bridge implements Transport {
 				resolve: resolve as (value: unknown) => void,
 				reject,
 			});
-			try {
-				for (const origin of candidates) {
+			let posted = 0;
+			let lastError: unknown;
+			for (const origin of candidates) {
+				try {
 					this.target.postMessage({ arcane: PROTOCOL, id, method: "hello", params: null }, origin);
+					posted += 1;
+				} catch (error) {
+					lastError = error;
+					continue;
 				}
-			} catch (error) {
+			}
+			if (posted === 0) {
 				this.pending.delete(id);
-				reject(error);
+				reject(lastError);
 			}
 		});
 	}

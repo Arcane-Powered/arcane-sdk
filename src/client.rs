@@ -122,42 +122,25 @@ impl ArcaneClient {
         Ok(client)
     }
 
-    /// Ownership at launch: ask the desktop app first, fall back to the cached
-    /// ticket only when *it* says the cloud is out of reach.
-    ///
-    /// A game is started by the Arcane desktop app, and minting a fresh ticket
-    /// is what that launch is for — so the desktop is a precondition here, not a
-    /// fallback. Only once it has answered does the online/offline fork matter.
-    ///
-    /// This is deliberately not cache-first. A cached ticket that still parses
-    /// would otherwise outlive the thing it attests: an account key rotated
-    /// since it was minted leaves it bound to a fingerprint the machine can no
-    /// longer present, and `device_mismatch` does not ask for a refresh — the
-    /// player would be locked out of a title they own with no way back.
     fn resolve_ownership(game_id: &str) -> Result<Self, SdkError> {
-        // The developer/QA escape hatch, and the only path that never speaks to
-        // the desktop app.
         if offline_only() {
             return Self::from_cached_ticket(game_id);
         }
 
         match refresh_ownership_via_desktop(game_id) {
             Ok(()) => Self::after_refresh(game_id),
-            // The desktop is running and answered; it simply could not reach the
-            // cloud. This is the case the cache exists for.
             Err(err) if err.is_cloud_unreachable() => Self::from_cached_ticket(game_id)
                 .map_err(|cache_err| cache_err.with_context("desktop_refresh", err.message())),
             Err(err) => Err(err),
         }
     }
 
-    /// Read what the desktop just wrote.
     fn after_refresh(game_id: &str) -> Result<Self, SdkError> {
-        check_ownership_offline(game_id).map(|check| Self::from_check(game_id, check))
+        check_ownership_offline(game_id, true).map(|check| Self::from_check(game_id, check))
     }
 
     fn from_cached_ticket(game_id: &str) -> Result<Self, SdkError> {
-        check_ownership_offline(game_id).map(|check| Self::from_check(game_id, check))
+        check_ownership_offline(game_id, false).map(|check| Self::from_check(game_id, check))
     }
 
     fn tracking_state(&self) -> TrackingState {
@@ -189,7 +172,7 @@ impl ArcaneClient {
 
         refresh_ownership_via_desktop(&self.game_id)?;
 
-        let mut next = check_ownership_offline(&self.game_id)
+        let mut next = check_ownership_offline(&self.game_id, true)
             .map(|check| Self::from_check(&self.game_id, check))?;
         next.user_id = next.user_id.or_else(|| self.user_id.clone());
         next.session = Arc::clone(&self.session);

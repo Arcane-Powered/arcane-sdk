@@ -336,13 +336,19 @@ The first three are the launch environment, and are expected in production.
 The four overrides are compiled in only with the `dev-overrides` cargo feature.
 A normal build ignores them, so setting them in production has no effect.
 
-The `dev` claim is the machine hash `hex(sha256("arcane-machine-v1:" + id)[..16])`
+The `mid` claim is the machine hash `hex(sha256("arcane-machine-v1:" + id)[..16])`
 where `id` is the trimmed OS machine id: `/etc/machine-id` (then
 `/var/lib/dbus/machine-id`) on Linux, the `IOPlatformUUID` from `ioreg` on macOS,
 `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` on Windows. A Windows
 process running under Wine or Proton uses the host Linux id, read from
-`Z:\etc\machine-id`. When the id cannot be read the check is skipped rather than
-blocking the player.
+`Z:\etc\machine-id` (then `Z:\var\lib\dbus\machine-id`); when neither file can
+be read it falls back to `MachineGuid`.
+
+A ticket carrying a non-empty `mid` is checked against the local id. When the
+local id cannot be read, the check fails with `device_mismatch` on the offline and
+cached-ticket path (including the fallback taken when the desktop reports the
+cloud as unreachable). It is tolerated only immediately after the desktop has
+completed an online refresh during the same launch.
 
 ---
 

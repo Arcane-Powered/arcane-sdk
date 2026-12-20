@@ -60,9 +60,6 @@ pub(crate) struct OwnershipTicketClaims {
     pub aud: Option<serde_json::Value>,
 }
 
-/// A ticket that passed every check, and the fingerprint it turned out to be
-/// bound to — which of this machine's fingerprints matched, not whichever one
-/// happens to be listed first.
 #[derive(Debug, Clone)]
 pub(crate) struct VerifiedTicket {
     pub claims: OwnershipTicketClaims,
@@ -155,6 +152,7 @@ pub(crate) fn verify_ticket(
     game_id: &str,
     expected_account: &str,
     local_devices: Result<Vec<String>, SdkError>,
+    allow_unreadable_mid: bool,
 ) -> Result<VerifiedTicket, SdkError> {
     let header = decode_header(jwt).map_err(|e| {
         SdkError::ticket_invalid(format!("The ticket is not a readable JWT: {e}"))
@@ -216,21 +214,11 @@ pub(crate) fn verify_ticket(
         .with_context("expected_sub", expected_account)
         .with_context("ticket_sub", &claims.sub));
     }
-    if let Some(ref mid) = claims.mid {
-        let expected_mid = mid.trim();
-        if !expected_mid.is_empty() {
-            if let Some(live) = live_machine_hash() {
-                if !live.eq_ignore_ascii_case(expected_mid) {
-                    return Err(SdkError::device_mismatch(
-                        "This ownership ticket is bound to a different machine.",
-                    )
-                    .with_hint(
-                        "Refresh ownership on this machine via Arcane desktop while online.",
-                    ));
-                }
-            }
-        }
-    }
+    check_machine_binding(
+        claims.mid.as_deref(),
+        live_machine_hash(),
+        allow_unreadable_mid,
+    )?;
 
     if !claims.own {
         return Err(
@@ -278,6 +266,29 @@ pub(crate) fn verify_ticket(
     })
 }
 
+fn check_machine_binding(
+    mid: Option<&str>,
+    live: Option<String>,
+    allow_unreadable_mid: bool,
+) -> Result<(), SdkError> {
+    let expected = match mid.map(str::trim) {
+        Some(m) if !m.is_empty() => m,
+        _ => return Ok(()),
+    };
+    match live {
+        Some(live) if live.eq_ignore_ascii_case(expected) => Ok(()),
+        Some(_) => Err(SdkError::device_mismatch(
+            "This ownership ticket is bound to a different machine.",
+        )
+        .with_hint("Refresh ownership on this machine via Arcane desktop while online.")),
+        None if allow_unreadable_mid => Ok(()),
+        None => Err(SdkError::device_mismatch(
+            "This ownership ticket is bound to a machine id this machine cannot read.",
+        )
+        .with_hint("Refresh ownership on this machine via Arcane desktop while online.")),
+    }
+}
+
 fn check_clock_rollback(file: &CachedTicketFile) -> Result<(), SdkError> {
     let now = now_unix();
     if let Some(last) = file.last_seen_wall_time {
@@ -294,7 +305,10 @@ fn check_clock_rollback(file: &CachedTicketFile) -> Result<(), SdkError> {
 }
 
 /// Verify the cached ticket for `game_id` without touching the network.
-pub(crate) fn check_ownership_offline(game_id: &str) -> Result<OwnershipCheck, SdkError> {
+pub(crate) fn check_ownership_offline(
+    game_id: &str,
+    allow_unreadable_mid: bool,
+) -> Result<OwnershipCheck, SdkError> {
     let resolved = resolve_ticket(game_id)?;
     let file = &resolved.file;
     check_clock_rollback(file)?;
@@ -309,7 +323,13 @@ pub(crate) fn check_ownership_offline(game_id: &str) -> Result<OwnershipCheck, S
     }
 
     let local_devices = device_hashes(&resolved.account);
-    let verified = verify_ticket(&file.ticket, game_id, &resolved.account, local_devices)
+    let verified = verify_ticket(
+        &file.ticket,
+        game_id,
+        &resolved.account,
+        local_devices,
+        allow_unreadable_mid,
+    )
         .map_err(|e| e.with_context("path", resolved.path.display()))?;
 
     let drm_disabled = verified.claims.drm == Some(false);
@@ -324,4 +344,33 @@ pub(crate) fn check_ownership_offline(game_id: &str) -> Result<OwnershipCheck, S
         device_hash: verified.device_hash,
         ticket_expires_at: Some(verified.claims.exp),
     })
+}
+
+#[cfg(test)]
+mod machine_binding_tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_id_with_bound_ticket_is_a_mismatch_offline() {
+        let err = check_machine_binding(Some("abc"), None, false).unwrap_err();
+        assert_eq!(err.code(), "device_mismatch");
+    }
+
+    #[test]
+    fn unreadable_id_is_tolerated_right_after_an_online_refresh() {
+        assert!(check_machine_binding(Some("abc"), None, true).is_ok());
+    }
+
+    #[test]
+    fn matching_and_unbound_tickets_pass() {
+        assert!(check_machine_binding(Some("ABC"), Some("abc".into()), false).is_ok());
+        assert!(check_machine_binding(Some("  "), None, false).is_ok());
+        assert!(check_machine_binding(None, None, false).is_ok());
+    }
+
+    #[test]
+    fn a_different_machine_is_always_a_mismatch() {
+        let err = check_machine_binding(Some("abc"), Some("def".into()), true).unwrap_err();
+        assert_eq!(err.code(), "device_mismatch");
+    }
 }

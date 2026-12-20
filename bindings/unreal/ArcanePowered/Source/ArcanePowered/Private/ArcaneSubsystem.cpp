@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-#include <atomic>
 #include "ArcaneSubsystem.h"
+#include <atomic>
 #include "ArcanePoweredModule.h"
 
 #include "Dom/JsonObject.h"
