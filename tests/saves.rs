@@ -1,14 +1,84 @@
 //! End-to-end loopback tests for the cloud saves Rust API and C ABI.
 
 use std::collections::HashMap;
+use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use arcane_sdk::{ArcaneClient, SaveSyncState};
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use serde_json::json;
+use tempfile::TempDir;
+
+const KID: &str = "test-signing-key";
+const PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgSLMeeFfBzO3gTkgm
+MRRokxGE4otJKfAV1KkC/+VN0UChRANCAATBUnxtU5F3q1nKibTMC7FzNXJ/vi2n
+k/rKqhYBgk+LxyHx9OlwZnXGNs+Ew+eGZUatvFi0TdCSkcb6an0Z5ZPD
+-----END PRIVATE KEY-----";
+const PUBLIC_X: &str = "wVJ8bVORd6tZyom0zAuxczVyf74tp5P6yqoWAYJPi8c";
+const PUBLIC_Y: &str = "IfH06XBmdcY2z4TD54ZlRq28WLRN0JKRxvpqfRnlk8M";
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+fn write_signed_drm_off(root: &std::path::Path, user_id: &str, game_id: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs() as i64;
+    let claims = json!({
+        "sub": user_id,
+        "gid": game_id,
+        "own": false,
+        "drm": false,
+        "iat": now - 60,
+        "nbf": now - 60,
+        "exp": now + 3600,
+        "jti": "saves-drm-off",
+        "ver": 1,
+        "iss": "arcane-drm",
+        "aud": "arcane-game-sdk",
+    });
+    let mut header = Header::new(Algorithm::ES256);
+    header.kid = Some(KID.into());
+    let key = EncodingKey::from_ec_pem(PRIVATE_KEY_PEM.as_bytes()).expect("signing key");
+    let jwt = jsonwebtoken::encode(&header, &claims, &key).expect("sign drm-off ticket");
+
+    fs::write(
+        root.join("jwks.json"),
+        json!({
+            "keys": [{
+                "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig",
+                "kid": KID, "x": PUBLIC_X, "y": PUBLIC_Y,
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("session.json"),
+        format!(r#"{{"user_id":"{user_id}","updated_at":1}}"#),
+    )
+    .unwrap();
+    let ticket_dir = root.join("tickets").join(user_id);
+    fs::create_dir_all(&ticket_dir).unwrap();
+    fs::write(
+        ticket_dir.join(format!("{game_id}.ticket")),
+        json!({
+            "ticket": jwt,
+            "cached_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2027-01-01T00:00:00Z",
+            "game_id": game_id,
+            "user_id": user_id,
+            "device_hash": "",
+            "drm_enabled": false,
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
 
 struct MockSavesServer {
     port: u16,
@@ -80,7 +150,7 @@ impl MockSavesServer {
                     ("POST", p) if p.ends_with("/ownership/refresh") => (
                         "200 OK",
                         "application/json",
-                        br#"{"ok":false,"drm_enabled":false,"user_id":"user-1"}"#.to_vec(),
+                        br#"{"ok":true,"drm_enabled":false,"user_id":"user-1"}"#.to_vec(),
                     ),
                     ("POST", p) if p.ends_with("/session/start") => (
                         "200 OK",
@@ -208,8 +278,11 @@ impl MockSavesServer {
 #[test]
 fn saves_round_trip_list_read_write_delete_status_flush() {
     let _guard = ENV_LOCK.lock().unwrap();
+    let dir = TempDir::new().unwrap();
+    write_signed_drm_off(dir.path(), "user-1", "test-saves-game");
     let server = MockSavesServer::start();
 
+    std::env::set_var("ARCANE_DRM_ROOT", dir.path());
     std::env::set_var("ARCANE_GAME_ID", "test-saves-game");
     std::env::set_var("ARCANE_USER_ID", "user-1");
     std::env::set_var("ARCANE_SDK_TOKEN", "tok-saves");
@@ -256,4 +329,13 @@ fn saves_round_trip_list_read_write_delete_status_flush() {
 
     client.shutdown();
     assert_eq!(server.slots.lock().unwrap().len(), 8);
+    for var in [
+        "ARCANE_DRM_ROOT",
+        "ARCANE_GAME_ID",
+        "ARCANE_USER_ID",
+        "ARCANE_SDK_TOKEN",
+        "ARCANE_SDK_PORT",
+    ] {
+        std::env::remove_var(var);
+    }
 }

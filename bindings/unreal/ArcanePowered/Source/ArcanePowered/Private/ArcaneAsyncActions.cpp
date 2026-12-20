@@ -47,8 +47,7 @@ UArcaneUnlockAchievementAsync* UArcaneUnlockAchievementAsync::UnlockAchievementA
 
 void UArcaneUnlockAchievementAsync::Activate()
 {
-	TWeakObjectPtr<UArcaneSubsystem> Sub = ResolveSubsystem(WorldContext.Get());
-	if (!Sub.IsValid())
+	if (ResolveSubsystem(WorldContext.Get()) == nullptr)
 	{
 		OnFailure.Broadcast(MakeNotReadyError());
 		SetReadyToDestroy();
@@ -57,10 +56,10 @@ void UArcaneUnlockAchievementAsync::Activate()
 
 	FString KeyCopy = AchievementKey;
 	TWeakObjectPtr<UArcaneUnlockAchievementAsync> Self(this);
-	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, Sub, KeyCopy]()
+	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, KeyCopy]()
 	{
 		FArcaneError Err;
-		const bool bOk = Sub.IsValid() && Sub->UnlockAchievement(KeyCopy, Err);
+		const bool bOk = UArcaneSubsystem::UnlockAchievementNative(KeyCopy, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, Err]()
 		{
 			if (!Self.IsValid()) return;
@@ -83,8 +82,7 @@ UArcaneListAchievementsAsync* UArcaneListAchievementsAsync::ListAchievementsAsyn
 
 void UArcaneListAchievementsAsync::Activate()
 {
-	TWeakObjectPtr<UArcaneSubsystem> Sub = ResolveSubsystem(WorldContext.Get());
-	if (!Sub.IsValid())
+	if (ResolveSubsystem(WorldContext.Get()) == nullptr)
 	{
 		OnFailure.Broadcast(TArray<FArcaneAchievement>(), MakeNotReadyError());
 		SetReadyToDestroy();
@@ -92,11 +90,11 @@ void UArcaneListAchievementsAsync::Activate()
 	}
 
 	TWeakObjectPtr<UArcaneListAchievementsAsync> Self(this);
-	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, Sub]()
+	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self]()
 	{
 		TArray<FArcaneAchievement> List;
 		FArcaneError Err;
-		const bool bOk = Sub.IsValid() && Sub->ListAchievements(List, Err);
+		const bool bOk = UArcaneSubsystem::ListAchievementsNative(List, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, List = MoveTemp(List), Err]()
 		{
 			if (!Self.IsValid()) return;
@@ -121,8 +119,7 @@ UArcaneWriteSaveAsync* UArcaneWriteSaveAsync::WriteSaveStringAsync(UObject* Worl
 
 void UArcaneWriteSaveAsync::Activate()
 {
-	TWeakObjectPtr<UArcaneSubsystem> Sub = ResolveSubsystem(WorldContext.Get());
-	if (!Sub.IsValid())
+	if (ResolveSubsystem(WorldContext.Get()) == nullptr)
 	{
 		OnFailure.Broadcast(MakeNotReadyError());
 		SetReadyToDestroy();
@@ -132,10 +129,10 @@ void UArcaneWriteSaveAsync::Activate()
 	FString SlotCopy = SlotName;
 	FString TextCopy = PayloadText;
 	TWeakObjectPtr<UArcaneWriteSaveAsync> Self(this);
-	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, Sub, SlotCopy, TextCopy]()
+	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, SlotCopy, TextCopy]()
 	{
 		FArcaneError Err;
-		const bool bOk = Sub.IsValid() && Sub->WriteSaveString(SlotCopy, TextCopy, Err);
+		const bool bOk = UArcaneSubsystem::WriteSaveStringNative(SlotCopy, TextCopy, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, Err]()
 		{
 			if (!Self.IsValid()) return;
@@ -159,8 +156,7 @@ UArcaneReadSaveAsync* UArcaneReadSaveAsync::ReadSaveStringAsync(UObject* WorldCo
 
 void UArcaneReadSaveAsync::Activate()
 {
-	TWeakObjectPtr<UArcaneSubsystem> Sub = ResolveSubsystem(WorldContext.Get());
-	if (!Sub.IsValid())
+	if (ResolveSubsystem(WorldContext.Get()) == nullptr)
 	{
 		OnFailure.Broadcast(FString(), false, MakeNotReadyError());
 		SetReadyToDestroy();
@@ -169,12 +165,12 @@ void UArcaneReadSaveAsync::Activate()
 
 	FString SlotCopy = SlotName;
 	TWeakObjectPtr<UArcaneReadSaveAsync> Self(this);
-	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, Sub, SlotCopy]()
+	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, SlotCopy]()
 	{
 		FString Text;
 		bool bFound = false;
 		FArcaneError Err;
-		const bool bOk = Sub.IsValid() && Sub->ReadSaveString(SlotCopy, Text, bFound, Err);
+		const bool bOk = UArcaneSubsystem::ReadSaveStringNative(SlotCopy, Text, bFound, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, Text = MoveTemp(Text), bFound, Err]()
 		{
 			if (!Self.IsValid()) return;
@@ -197,8 +193,7 @@ UArcaneListSavesAsync* UArcaneListSavesAsync::ListSavesAsync(UObject* WorldConte
 
 void UArcaneListSavesAsync::Activate()
 {
-	TWeakObjectPtr<UArcaneSubsystem> Sub = ResolveSubsystem(WorldContext.Get());
-	if (!Sub.IsValid())
+	if (ResolveSubsystem(WorldContext.Get()) == nullptr)
 	{
 		OnFailure.Broadcast(TArray<FArcaneSaveSlot>(), MakeNotReadyError());
 		SetReadyToDestroy();
@@ -206,11 +201,11 @@ void UArcaneListSavesAsync::Activate()
 	}
 
 	TWeakObjectPtr<UArcaneListSavesAsync> Self(this);
-	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, Sub]()
+	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self]()
 	{
 		TArray<FArcaneSaveSlot> Slots;
 		FArcaneError Err;
-		const bool bOk = Sub.IsValid() && Sub->ListSaves(Slots, Err);
+		const bool bOk = UArcaneSubsystem::ListSavesNative(Slots, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, Slots = MoveTemp(Slots), Err]()
 		{
 			if (!Self.IsValid()) return;
@@ -233,8 +228,7 @@ UArcaneListFriendsAsync* UArcaneListFriendsAsync::ListFriendsAsync(UObject* Worl
 
 void UArcaneListFriendsAsync::Activate()
 {
-	TWeakObjectPtr<UArcaneSubsystem> Sub = ResolveSubsystem(WorldContext.Get());
-	if (!Sub.IsValid())
+	if (ResolveSubsystem(WorldContext.Get()) == nullptr)
 	{
 		OnFailure.Broadcast(TArray<FArcaneFriend>(), MakeNotReadyError());
 		SetReadyToDestroy();
@@ -242,11 +236,11 @@ void UArcaneListFriendsAsync::Activate()
 	}
 
 	TWeakObjectPtr<UArcaneListFriendsAsync> Self(this);
-	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, Sub]()
+	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self]()
 	{
 		TArray<FArcaneFriend> Friends;
 		FArcaneError Err;
-		const bool bOk = Sub.IsValid() && Sub->ListFriends(Friends, Err);
+		const bool bOk = UArcaneSubsystem::ListFriendsNative(Friends, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, Friends = MoveTemp(Friends), Err]()
 		{
 			if (!Self.IsValid()) return;
@@ -272,8 +266,7 @@ UArcaneCreateLobbyAsync* UArcaneCreateLobbyAsync::CreateLobbyAsync(UObject* Worl
 
 void UArcaneCreateLobbyAsync::Activate()
 {
-	TWeakObjectPtr<UArcaneSubsystem> Sub = ResolveSubsystem(WorldContext.Get());
-	if (!Sub.IsValid())
+	if (ResolveSubsystem(WorldContext.Get()) == nullptr)
 	{
 		OnFailure.Broadcast(FArcaneLobby(), MakeNotReadyError());
 		SetReadyToDestroy();
@@ -284,11 +277,11 @@ void UArcaneCreateLobbyAsync::Activate()
 	const EArcaneLobbyVisibility Vis = VisibilityValue;
 	FString PayloadCopy = Payload;
 	TWeakObjectPtr<UArcaneCreateLobbyAsync> Self(this);
-	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, Sub, MaxP, Vis, PayloadCopy]()
+	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, MaxP, Vis, PayloadCopy]()
 	{
 		FArcaneLobby Lobby;
 		FArcaneError Err;
-		const bool bOk = Sub.IsValid() && Sub->CreateLobby(MaxP, Vis, PayloadCopy, Lobby, Err);
+		const bool bOk = UArcaneSubsystem::CreateLobbyNative(MaxP, Vis, PayloadCopy, Lobby, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, Lobby = MoveTemp(Lobby), Err]()
 		{
 			if (!Self.IsValid()) return;
@@ -313,8 +306,7 @@ UArcaneJoinLobbyByCodeAsync* UArcaneJoinLobbyByCodeAsync::JoinLobbyByCodeAsync(U
 
 void UArcaneJoinLobbyByCodeAsync::Activate()
 {
-	TWeakObjectPtr<UArcaneSubsystem> Sub = ResolveSubsystem(WorldContext.Get());
-	if (!Sub.IsValid())
+	if (ResolveSubsystem(WorldContext.Get()) == nullptr)
 	{
 		OnFailure.Broadcast(FArcaneLobby(), MakeNotReadyError());
 		SetReadyToDestroy();
@@ -324,11 +316,11 @@ void UArcaneJoinLobbyByCodeAsync::Activate()
 	FString CodeCopy = Code;
 	FString PayloadCopy = Payload;
 	TWeakObjectPtr<UArcaneJoinLobbyByCodeAsync> Self(this);
-	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, Sub, CodeCopy, PayloadCopy]()
+	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [Self, CodeCopy, PayloadCopy]()
 	{
 		FArcaneLobby Lobby;
 		FArcaneError Err;
-		const bool bOk = Sub.IsValid() && Sub->JoinLobbyByCode(CodeCopy, PayloadCopy, Lobby, Err);
+		const bool bOk = UArcaneSubsystem::JoinLobbyByCodeNative(CodeCopy, PayloadCopy, Lobby, Err);
 		AsyncTask(ENamedThreads::GameThread, [Self, bOk, Lobby = MoveTemp(Lobby), Err]()
 		{
 			if (!Self.IsValid()) return;

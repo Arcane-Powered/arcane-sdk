@@ -231,7 +231,8 @@ jobs:
         run: |
           set -euo pipefail
           (cd out && zip -r ../arcane-sdk-unity-plugins.zip Assets)
-          gh release upload "$TAG" arcane-sdk-unity-plugins.zip --clobber --repo "${{ github.repository }}"
+          sha256sum arcane-sdk-unity-plugins.zip > SHA256SUMS.txt
+          gh release upload "$TAG" arcane-sdk-unity-plugins.zip SHA256SUMS.txt --repo "${{ github.repository }}"
 
   unreal-plugin:
     name: Attach Unreal Engine plugin (source + Win64/Mac/Linux natives) to the release
@@ -264,4 +265,5 @@ jobs:
           cp native-out/Assets/Plugins/Arcane/macOS/libarcane_sdk.dylib "$tp/Binaries/Mac/"
           cp native-out/Assets/Plugins/Arcane/Linux/x86_64/libarcane_sdk.so "$tp/Binaries/Linux/"
           (cd bindings/unreal && zip -r "$GITHUB_WORKSPACE/arcane-sdk-unreal-plugin.zip" ArcanePowered)
-          gh release upload "$TAG" arcane-sdk-unreal-plugin.zip --clobber --repo "${{ github.repository }}"
+          sha256sum arcane-sdk-unreal-plugin.zip > arcane-sdk-unreal-plugin.zip.sha256
+          gh release upload "$TAG" arcane-sdk-unreal-plugin.zip arcane-sdk-unreal-plugin.zip.sha256 --repo "${{ github.repository }}"

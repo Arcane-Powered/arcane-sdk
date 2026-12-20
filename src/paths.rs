@@ -78,6 +78,7 @@ pub(crate) fn launch_user_id() -> Option<String> {
 }
 
 pub(crate) fn drm_data_root() -> Result<PathBuf, SdkError> {
+    #[cfg(feature = "dev-overrides")]
     if let Some(raw) = env::var_os(DRM_ROOT_ENV) {
         if !raw.is_empty() {
             return Ok(PathBuf::from(raw));
@@ -123,6 +124,13 @@ pub(crate) fn tickets_root() -> Result<PathBuf, SdkError> {
 }
 
 pub(crate) fn ticket_path(user_id: &str, game_id: &str) -> Result<PathBuf, SdkError> {
+    if !account_id_ok(user_id) {
+        return Err(SdkError::ticket_invalid(
+            "The account id cannot be used as a ticket directory name.",
+        )
+        .with_hint("Delete the session/ticket cache and sign in again via Arcane desktop.")
+        .with_context("user_id", user_id));
+    }
     Ok(tickets_root()?
         .join(user_id)
         .join(format!("{game_id}.ticket")))
@@ -155,21 +163,18 @@ pub(crate) fn load_session() -> SessionState {
         return SessionState::Unknown;
     };
     match session.user_id {
-        Some(user_id) if !user_id.trim().is_empty() => {
-            SessionState::SignedIn(user_id.trim().to_string())
+        Some(user_id) => {
+            let trimmed = user_id.trim();
+            if trimmed.is_empty() {
+                SessionState::SignedOut
+            } else if account_id_ok(trimmed) {
+                SessionState::SignedIn(trimmed.to_string())
+            } else {
+                SessionState::Unknown
+            }
         }
-        _ => SessionState::SignedOut,
+        None => SessionState::SignedOut,
     }
-}
-
-pub(crate) fn load_cached_drm_flag(game_id: &str) -> Option<bool> {
-    let path = drm_data_root()
-        .ok()?
-        .join("flags")
-        .join(format!("{game_id}.json"));
-    let raw = fs::read_to_string(path).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    value.get("drm_enabled")?.as_bool()
 }
 
 /// A ticket file, where it came from, and whose it is.
@@ -283,9 +288,12 @@ fn resolve_ticket_by_scan(game_id: &str) -> Result<ResolvedTicket, SdkError> {
     // what the fingerprint lookup needs.
     let mut matches: Vec<(PathBuf, String)> = Vec::new();
     for entry in entries.flatten() {
+        let account = entry.file_name().to_string_lossy().into_owned();
+        if !account_id_ok(&account) {
+            continue;
+        }
         let candidate = entry.path().join(format!("{game_id}.ticket"));
         if candidate.exists() {
-            let account = entry.file_name().to_string_lossy().into_owned();
             matches.push((candidate, account));
         }
     }

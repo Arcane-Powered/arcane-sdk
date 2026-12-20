@@ -3,13 +3,12 @@
 use std::sync::Arc;
 
 use crate::achievements::{AchievementCache, Achievements};
-use crate::desktop::{offline_only, refresh_ownership_via_desktop, RefreshOutcome, OFFLINE_ONLY_ENV};
-use crate::device::{now_unix, primary_device_hash};
+use crate::desktop::{offline_only, refresh_ownership_via_desktop, OFFLINE_ONLY_ENV};
+use crate::device::now_unix;
 use crate::error::{OwnershipStatus, SdkError};
 use crate::friends::{Friends, FriendsState};
 use crate::net::{Net, NetState};
 use crate::p2p::{P2p, P2pState};
-use crate::paths::{launch_user_id, load_cached_drm_flag, load_session, SessionState};
 use crate::session::{Session, SessionSnapshot, TrackingState};
 use crate::ticket::{check_ownership_offline, OwnershipCheck};
 
@@ -32,6 +31,13 @@ pub(crate) fn validate_game_id(game_id: &str) -> Result<(), SdkError> {
             .with_hint("Set ARCANE_GAME_ID to the game id from the Arcane portal, not a file path or a token.")
             .with_context("length", game_id.len())
             .with_context("max_length", MAX_GAME_ID_LEN));
+    }
+    if game_id == "." || game_id == ".." || game_id.contains("..") {
+        return Err(SdkError::invalid_game_id(
+            "The game id must not contain path traversal segments.",
+        )
+        .with_hint("Set ARCANE_GAME_ID to the game id from the Arcane portal.")
+        .with_context("game_id", game_id));
     }
     if let Some((index, bad)) = game_id
         .char_indices()
@@ -136,7 +142,7 @@ impl ArcaneClient {
         }
 
         match refresh_ownership_via_desktop(game_id) {
-            Ok(outcome) => Self::after_refresh(game_id, outcome),
+            Ok(_outcome) => Self::after_refresh(game_id),
             // The desktop is running and answered; it simply could not reach the
             // cloud. This is the case the cache exists for.
             Err(err) if err.is_cloud_unreachable() => Self::from_cached_ticket(game_id)
@@ -146,33 +152,12 @@ impl ArcaneClient {
     }
 
     /// Read what the desktop just wrote.
-    fn after_refresh(game_id: &str, outcome: RefreshOutcome) -> Result<Self, SdkError> {
-        match check_ownership_offline(game_id) {
-            Ok(check) => {
-                let mut client = Self::from_check(game_id, check);
-                client.user_id = client.user_id.or(outcome.user_id);
-                Ok(client)
-            }
-            // The desktop confirmed DRM is off for this title, so there is no
-            // ticket to find and the missing file is not a failure.
-            Err(err) if !outcome.drm_enabled && err.should_refresh_via_desktop() => {
-                let mut client = Self::drm_disabled(game_id)?;
-                client.user_id = client.user_id.or(outcome.user_id);
-                Ok(client)
-            }
-            Err(err) => Err(err),
-        }
+    fn after_refresh(game_id: &str) -> Result<Self, SdkError> {
+        check_ownership_offline(game_id).map(|check| Self::from_check(game_id, check))
     }
 
-    /// The offline path: whatever the last launch left on disk.
-    ///
-    /// The cached DRM-off marker is honoured only here. Online, the desktop's
-    /// answer is what decides, so a title that has since had DRM switched on
-    /// cannot keep starting on a stale flag.
+    /// The offline path: whatever signed ticket the last launch left on disk.
     fn from_cached_ticket(game_id: &str) -> Result<Self, SdkError> {
-        if let Some(false) = load_cached_drm_flag(game_id) {
-            return Self::drm_disabled(game_id);
-        }
         check_ownership_offline(game_id).map(|check| Self::from_check(game_id, check))
     }
 
@@ -203,16 +188,11 @@ impl ArcaneClient {
             .with_context("env", OFFLINE_ONLY_ENV));
         }
 
-        let outcome = refresh_ownership_via_desktop(&self.game_id)?;
+        let _outcome = refresh_ownership_via_desktop(&self.game_id)?;
 
-        let mut next = match check_ownership_offline(&self.game_id) {
-            Ok(check) => Self::from_check(&self.game_id, check),
-            Err(err) if !outcome.drm_enabled && err.should_refresh_via_desktop() => {
-                Self::drm_disabled(&self.game_id)?
-            }
-            Err(err) => return Err(err),
-        };
-        next.user_id = next.user_id.or(outcome.user_id).or(self.user_id.clone());
+        let mut next = check_ownership_offline(&self.game_id)
+            .map(|check| Self::from_check(&self.game_id, check))?;
+        next.user_id = next.user_id.or_else(|| self.user_id.clone());
         next.session = Arc::clone(&self.session);
         next.achievements = Arc::clone(&self.achievements);
         next.p2p = Arc::clone(&self.p2p);
@@ -423,39 +403,6 @@ impl ArcaneClient {
             net: Arc::new(NetState::new()),
         }
     }
-
-    fn drm_disabled(game_id: &str) -> Result<Self, SdkError> {
-        let p2p = Arc::new(P2pState::new());
-        let friends = Arc::new(FriendsState::new());
-        let user_id = launch_user_id().or_else(|| match load_session() {
-            SessionState::SignedIn(user_id) => Some(user_id),
-            _ => None,
-        });
-        // No ticket was verified here, so the fingerprint is informational and
-        // best-effort: DRM is off, nothing depends on it.
-        let device_hash = user_id
-            .as_deref()
-            .and_then(primary_device_hash)
-            .unwrap_or_default();
-        Ok(Self {
-            game_id: game_id.to_string(),
-            user_id,
-            device_hash,
-            ownership: OwnershipStatus::DrmDisabled,
-            ticket_expires_at: None,
-            trial: false,
-            checked_at: now_unix(),
-            session: Arc::new(Session::dormant(
-                game_id,
-                Arc::clone(&p2p),
-                Arc::clone(&friends),
-            )),
-            achievements: Arc::new(AchievementCache::new()),
-            friends,
-            p2p,
-            net: Arc::new(NetState::new()),
-        })
-    }
 }
 
 #[cfg(test)]
@@ -494,6 +441,9 @@ mod tests {
     #[test]
     fn rejects_characters_that_would_escape_a_url_or_path() {
         for id in [
+            ".",
+            "..",
+            "a..b",
             "9a1f8c3e/../evil",
             "9a1f8c3e 4b27",
             "9a1f8c3e?x=1",

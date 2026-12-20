@@ -407,7 +407,9 @@ namespace ArcanePowered
 
         private static DateTimeOffset? FromUnix(long seconds)
         {
-            return seconds < 0 ? (DateTimeOffset?)null : DateTimeOffset.FromUnixTimeSeconds(seconds);
+            return seconds < 0 || seconds > 253402300799L
+                ? (DateTimeOffset?)null
+                : DateTimeOffset.FromUnixTimeSeconds(seconds);
         }
     }
 }

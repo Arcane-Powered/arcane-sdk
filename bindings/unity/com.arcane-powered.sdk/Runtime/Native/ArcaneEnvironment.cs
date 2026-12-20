@@ -39,6 +39,8 @@ namespace ArcanePowered.Native
             [MarshalAs(UnmanagedType.LPStr)] string value,
             int overwrite);
 
+        private static readonly object EnvLock = new object();
+
         /// <summary>
         /// Put <paramref name="name"/> in this process's environment, for native
         /// code as well as managed.
@@ -56,24 +58,32 @@ namespace ArcanePowered.Native
             }
 
             string text = value ?? string.Empty;
-            Environment.SetEnvironmentVariable(name, text);
-
-            try
+            lock (EnvLock)
             {
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                if (string.Equals(Environment.GetEnvironmentVariable(name), text, StringComparison.Ordinal))
                 {
-                    return SetEnvironmentVariableWindows(name, text);
+                    return true;
                 }
 
-                return SetEnvironmentVariableLibc(name, text, 1) == 0;
-            }
-            catch (DllNotFoundException)
-            {
-                return SetWithLibSystem(name, text);
-            }
-            catch (EntryPointNotFoundException)
-            {
-                return SetWithLibSystem(name, text);
+                Environment.SetEnvironmentVariable(name, text);
+
+                try
+                {
+                    if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                    {
+                        return SetEnvironmentVariableWindows(name, text);
+                    }
+
+                    return SetEnvironmentVariableLibc(name, text, 1) == 0;
+                }
+                catch (DllNotFoundException)
+                {
+                    return SetWithLibSystem(name, text);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    return SetWithLibSystem(name, text);
+                }
             }
         }
 

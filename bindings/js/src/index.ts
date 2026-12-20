@@ -190,69 +190,158 @@ function mapEvent(raw: any): LobbyEvent | null {
 	}
 }
 
+const DEFAULT_ALLOWED_ORIGINS = [
+	"tauri://localhost",
+	"http://tauri.localhost",
+	"https://www.arcane-powered.com",
+	"https://arcane-powered.com",
+	"https://play.arcane-powered.com",
+];
+const MAX_PENDING_REQUESTS = 256;
+
 class Bridge implements Transport {
 	private nextId = 1;
 	private readonly pending = new Map<number, Pending>();
 	private readonly listeners = new Map<ArcaneEvent, Set<() => void>>();
+	private readonly allowedOrigins: Set<string>;
+	private hostOrigin: string | null;
+	private disposed = false;
+	private readonly onMessage = (event: MessageEvent) => this.receive(event);
 
 	constructor(
 		private readonly target: Window,
 		private readonly source: Window,
-		private hostOrigin: string,
+		allowedOrigins: string[],
+		pinnedHostOrigin: string | null,
 	) {
-		source.addEventListener("message", (event) => this.receive(event));
+		this.allowedOrigins = new Set(allowedOrigins);
+		this.hostOrigin = pinnedHostOrigin;
+		source.addEventListener("message", this.onMessage);
+	}
+
+	probeHello(candidates: string[]): Promise<{ available?: boolean; game_id?: string }> {
+		if (this.disposed || candidates.length === 0) {
+			return Promise.reject(new ArcaneError("not_connected", "No allowed host origins configured."));
+		}
+		if (this.pending.size >= MAX_PENDING_REQUESTS) {
+			return Promise.reject(new ArcaneError("too_many_requests", "Too many pending Arcane SDK requests."));
+		}
+		const id = this.nextId++;
+		return new Promise((resolve, reject) => {
+			this.pending.set(id, {
+				method: "hello",
+				resolve: resolve as (value: unknown) => void,
+				reject,
+			});
+			for (const origin of candidates) {
+				this.target.postMessage({ arcane: PROTOCOL, id, method: "hello", params: null }, origin);
+			}
+		});
 	}
 
 	call(method: string, params?: unknown): Promise<unknown> {
+		if (this.disposed) {
+			return Promise.reject(new ArcaneError("disposed", "The Arcane SDK bridge has been disposed."));
+		}
+		if (!this.hostOrigin) {
+			return Promise.reject(new ArcaneError("not_connected", "No verified host origin is pinned."));
+		}
+		if (this.pending.size >= MAX_PENDING_REQUESTS) {
+			return Promise.reject(new ArcaneError("too_many_requests", "Too many pending Arcane SDK requests."));
+		}
 		const id = this.nextId++;
+		const origin = this.hostOrigin;
 		return new Promise((resolve, reject) => {
 			this.pending.set(id, { method, resolve, reject });
-			this.target.postMessage({ arcane: PROTOCOL, id, method, params: params ?? null }, this.hostOrigin);
+			this.target.postMessage({ arcane: PROTOCOL, id, method, params: params ?? null }, origin);
 		});
 	}
 
 	on(event: ArcaneEvent, listener: () => void): () => void {
+		if (this.disposed) return () => {};
 		const set = this.listeners.get(event) ?? new Set();
 		set.add(listener);
 		this.listeners.set(event, set);
 		return () => set.delete(listener);
 	}
 
-	forget(id: number) {
-		this.pending.delete(id);
-	}
-
-	get lastId() {
-		return this.nextId - 1;
+	dispose() {
+		if (this.disposed) return;
+		this.disposed = true;
+		this.source.removeEventListener?.("message", this.onMessage);
+		const error = new ArcaneError("disposed", "The Arcane SDK bridge has been disposed.");
+		for (const pending of this.pending.values()) {
+			pending.reject(error);
+		}
+		this.pending.clear();
+		this.listeners.clear();
 	}
 
 	private receive(event: MessageEvent) {
+		if (this.disposed) return;
 		if (event.source !== this.target) return;
-		if (this.hostOrigin !== "*" && event.origin !== this.hostOrigin) return;
+		if (typeof event.origin !== "string" || event.origin === "" || event.origin === "null" || event.origin === "*") {
+			return;
+		}
+		if (this.hostOrigin !== null) {
+			if (event.origin !== this.hostOrigin) return;
+		} else if (!this.allowedOrigins.has(event.origin)) {
+			return;
+		}
 		const data = event.data;
 		if (!data || typeof data !== "object" || data.arcane !== PROTOCOL) return;
 		if (data.event === "pause" || data.event === "resume") {
+			if (this.hostOrigin === null) return;
 			for (const listener of this.listeners.get(data.event) ?? []) listener();
 			return;
 		}
 		const pending = this.pending.get(data.id);
 		if (!pending) return;
 		this.pending.delete(data.id);
-		if (pending.method === "hello" && this.hostOrigin === "*" && event.origin && event.origin !== "null")
+		if (pending.method === "hello" && this.hostOrigin === null) {
 			this.hostOrigin = event.origin;
+		}
 		if (typeof data.error === "string") pending.reject(new ArcaneError(data.error, data.message ?? data.error));
 		else pending.resolve(data.result);
 	}
 }
 
-function normalizeOrigin(origin: string): string {
-	if (/^https?:\/\//i.test(origin)) return new URL(origin).origin;
-	return origin.replace(/\/+$/, "");
+function normalizeOrigin(origin: string): string | null {
+	const trimmed = origin.trim();
+	if (!trimmed || trimmed === "*" || trimmed === "null") return null;
+	if (/^https?:\/\//i.test(trimmed)) {
+		try {
+			const parsed = new URL(trimmed);
+			return parsed.origin === "null" ? null : parsed.origin;
+		} catch {
+			return null;
+		}
+	}
+	return trimmed.replace(/\/+$/, "");
+}
+
+function resolveAllowedOrigins(options: InitOptions): { candidates: string[]; pinned: string | null } {
+	if (options.hostOrigin !== undefined) {
+		const single = normalizeOrigin(options.hostOrigin);
+		return single ? { candidates: [single], pinned: single } : { candidates: [], pinned: null };
+	}
+	const raw = options.allowedOrigins ?? DEFAULT_ALLOWED_ORIGINS;
+	const seen = new Set<string>();
+	const candidates: string[] = [];
+	for (const entry of raw) {
+		const normalized = normalizeOrigin(entry);
+		if (normalized && !seen.has(normalized)) {
+			seen.add(normalized);
+			candidates.push(normalized);
+		}
+	}
+	return { candidates, pinned: null };
 }
 
 export interface InitOptions {
 	timeoutMs?: number;
 	hostOrigin?: string;
+	allowedOrigins?: string[];
 	parent?: Window;
 	self?: Window;
 }
@@ -279,15 +368,20 @@ export class Arcane {
 		const self = options.self ?? (typeof window === "undefined" ? undefined : window);
 		const parent = options.parent ?? self?.parent;
 		if (!self || !parent || parent === self) return new Arcane(false, null, null);
-		const bridge = new Bridge(parent, self, normalizeOrigin(options.hostOrigin ?? "*"));
-		const hello = bridge.call("hello") as Promise<{ available?: boolean; game_id?: string }>;
-		const id = bridge.lastId;
-		const timeout = new Promise<null>((resolve) =>
-			setTimeout(() => resolve(null), options.timeoutMs ?? HELLO_TIMEOUT_MS),
-		);
-		const answer = await Promise.race([hello.catch(() => null), timeout]);
+		const { candidates, pinned } = resolveAllowedOrigins(options);
+		if (candidates.length === 0) return new Arcane(false, null, null);
+		const bridge = new Bridge(parent, self, candidates, pinned);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<null>((resolve) => {
+			timer = setTimeout(() => resolve(null), options.timeoutMs ?? HELLO_TIMEOUT_MS);
+		});
+		const answer = await Promise.race([
+			bridge.probeHello(candidates).catch(() => null),
+			timeout,
+		]);
+		if (timer !== undefined) clearTimeout(timer);
 		if (!answer?.available) {
-			bridge.forget(id);
+			bridge.dispose();
 			return new Arcane(false, null, null);
 		}
 		return new Arcane(true, answer.game_id ?? null, bridge);
@@ -295,6 +389,10 @@ export class Arcane {
 
 	on(event: ArcaneEvent, listener: () => void): () => void {
 		return this.bridge ? this.bridge.on(event, listener) : () => {};
+	}
+
+	dispose() {
+		this.bridge?.dispose();
 	}
 }
 

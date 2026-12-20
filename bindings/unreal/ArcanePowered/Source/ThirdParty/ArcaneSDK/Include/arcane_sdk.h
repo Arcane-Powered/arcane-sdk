@@ -132,7 +132,11 @@ int arcane_sdk_achievements_json(char *buf, size_t len);
 // Unix timestamp of the last successful check, or -1 when not initialised.
 long long arcane_sdk_checked_at(void);
 
-// Write this machine's device fingerprint into `buf`.
+// Write the device fingerprint into `buf` — this machine *and* this account.
+//
+// Derived from the account key, not the hardware: the same machine reports a
+// different value for a different signed-in account. Empty when DRM is off for
+// the title and no fingerprint is cached yet.
 //
 // # Safety
 //
@@ -144,6 +148,29 @@ int arcane_sdk_device_hash(char *buf, size_t len);
 // Outside a sampling window this is a relaxed atomic load; inside one it adds a
 // relaxed increment. Does nothing before `arcane_sdk_init` succeeds.
 void arcane_sdk_frame(void);
+
+// Write the friend presence changes collected since the last call into `buf`,
+// oldest first: `{"events":[…]}`, the same envelope as the lobby feed.
+//
+// Each entry is `{"type":"presence","user_id","online","in_game",
+// "playing_game_id","joinable","lobby_id"}`, or `{"type":"resync"}` when
+// changes were lost before this client read them — re-read
+// `arcane_sdk_friends_json` on one, nothing else is implied. `playing_game_id`
+// and `lobby_id` are absent when the friend has none.
+//
+// Reads memory only — the `arcane-session` thread does the asking, armed by
+// `arcane_sdk_friends_subscribe`. Without that call this is always `[]`.
+//
+// The queue is drained **only** once the JSON is safely in `buf`: a `-3` keeps
+// every event so you can retry with a larger buffer.
+//
+// Returns the bytes written, or `-1` when not initialised, `-2` / `-3` for the
+// buffer.
+//
+// # Safety
+//
+// `buf` must be null or point to at least `len` writable bytes.
+int arcane_sdk_friend_events_json(char *buf, size_t len);
 
 // Send a friend request to another Arcane account, typically a lobby member.
 //
@@ -159,12 +186,14 @@ void arcane_sdk_frame(void);
 int arcane_sdk_friend_request(const char *user_id, char *err_buf, size_t err_len);
 
 // Write this player's friends as JSON into `buf`:
-// `{"friends":[{"user_id","pseudo","online","in_game","joinable","lobby_id"}],"stale":bool}`.
+// `{"friends":[{"user_id","pseudo","online","in_game","joinable","lobby_id",
+// "playing_game_id"}],"stale":bool}`.
 //
 // `in_game` is `true` for a friend playing this title right now. `lobby_id`
 // (else `null`) is their lobby of this title other than a `code` lobby, full or
 // not, and `joinable` is `true` when it also has a free slot: check it before
-// passing `lobby_id` to `arcane_sdk_lobby_join`. `stale` is
+// passing `lobby_id` to `arcane_sdk_lobby_join`. `playing_game_id` names
+// whatever title they are in, `null` when none. `stale` is
 // `true` when the Arcane desktop app answered from its cache because it is
 // offline. This makes one synchronous loopback call — call it when a menu
 // opens or on a timer of your own, never from the render loop.
@@ -177,6 +206,19 @@ int arcane_sdk_friend_request(const char *user_id, char *err_buf, size_t err_len
 //
 // `buf` must be null or point to at least `len` writable bytes.
 int arcane_sdk_friends_json(char *buf, size_t len);
+
+// Start collecting friend presence changes on the background session thread.
+//
+// Call it once when your friends UI opens; after that
+// `arcane_sdk_friend_events_json` hands you what changed. Calling it again is
+// free. Nothing is collected until you do, so a game that never calls this
+// pays nothing.
+//
+// Returns `0` on success, or `1` when not initialised — then readable with
+// `arcane_sdk_last_error_json`. It never fails otherwise: a desktop app that
+// predates the route retires collecting silently, which shows up as
+// `"friend_events":"unavailable"` in `arcane_sdk_session_json`.
+int arcane_sdk_friends_subscribe(void);
 
 // Write the game id this client was initialised with into `buf`.
 //
@@ -292,7 +334,9 @@ int arcane_sdk_lobby_create_json(const char *options_json, char *buf, size_t len
 // # Safety
 //
 // `buf` must be null or point to at least `len` writable bytes.
-int arcane_sdk_lobby_events_json(char *buf, size_t len);
+
+int arcane_sdk_lobby_events_json(char *buf,
+                                 size_t len);
 
 // Read a lobby as Arcane knows it right now and write it as JSON into `buf`.
 //

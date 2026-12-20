@@ -161,7 +161,14 @@ namespace ArcanePowered
 
             if (rc == ArcaneNative.ErrBufferTooSmall)
             {
-                int needed = checked((int)required);
+                ulong requiredBytes = required.ToUInt64();
+                if (requiredBytes == 0 || requiredBytes > (ulong)MaxSlotBytes)
+                {
+                    error = ArcaneError.InvalidResponse(
+                        "The save slot payload size (" + requiredBytes + " bytes) exceeds the " + MaxSlotBytes + "-byte limit.");
+                    return false;
+                }
+                int needed = checked((int)requiredBytes);
                 buffer = new byte[needed];
                 rc = ArcaneNative.arcane_sdk_saves_read(slotUtf8, buffer, (UIntPtr)buffer.Length, out required);
             }

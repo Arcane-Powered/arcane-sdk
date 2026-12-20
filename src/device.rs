@@ -88,13 +88,6 @@ pub(crate) fn device_hashes(user_id: &str) -> Result<Vec<String>, SdkError> {
     Ok(hashes)
 }
 
-/// The hash this client reports when nothing was verified against a ticket —
-/// the DRM-disabled path. Best-effort by design: a title that does not enforce
-/// DRM must not fail to start because a fingerprint file is missing.
-pub(crate) fn primary_device_hash(user_id: &str) -> Option<String> {
-    device_hashes(user_id).ok()?.into_iter().next()
-}
-
 /// Mirrors the desktop's own derivation. Any drift here is a device mismatch on
 /// every machine, so the two must be read together.
 fn hash_fingerprint(fingerprint: &Fingerprint) -> Option<String> {
@@ -107,10 +100,89 @@ fn hash_fingerprint(fingerprint: &Fingerprint) -> Option<String> {
             }
             Sha256::digest(bytes)
         }
-        KIND_DEVICE_ID => Sha256::digest(value.as_bytes()),
+        KIND_DEVICE_ID => {
+            if value.is_empty() {
+                return None;
+            }
+            Sha256::digest(value.as_bytes())
+        }
         _ => return None,
     };
     Some(hex::encode(&digest[..16]))
+}
+
+/// Stable OS machine identifier hash (`hex(sha256("arcane-machine-v1:" + id)[..16])`).
+/// Must stay in exact parity with `arcane-powered-desktop/src-tauri/src/drm_tickets.rs::live_machine_hash`.
+pub(crate) fn live_machine_hash() -> Option<String> {
+    let raw = read_os_machine_id()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"arcane-machine-v1:");
+    hasher.update(trimmed.as_bytes());
+    let digest = hasher.finalize();
+    Some(hex::encode(&digest[..16]))
+}
+
+#[cfg(target_os = "linux")]
+fn read_os_machine_id() -> Option<String> {
+    fs::read_to_string("/etc/machine-id")
+        .or_else(|_| fs::read_to_string("/var/lib/dbus/machine-id"))
+        .ok()
+}
+
+#[cfg(target_os = "macos")]
+fn read_os_machine_id() -> Option<String> {
+    let out = std::process::Command::new("ioreg")
+        .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if line.contains("IOPlatformUUID") {
+            let value = line.split('=').nth(1)?.trim().trim_matches('"');
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn read_os_machine_id() -> Option<String> {
+    let out = std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKLM\SOFTWARE\Microsoft\Cryptography",
+            "/v",
+            "MachineGuid",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if line.contains("MachineGuid") {
+            let value = line.split_whitespace().last()?;
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn read_os_machine_id() -> Option<String> {
+    None
 }
 
 /// Shorten a device hash for error context — enough to compare, not the whole value.
@@ -148,8 +220,11 @@ pub(crate) struct CachedTicketFile {
     pub expires_at: String,
     #[allow(dead_code)]
     pub game_id: String,
+    #[allow(dead_code)]
     pub user_id: String,
+    #[allow(dead_code)]
     pub device_hash: String,
+    #[allow(dead_code)]
     pub drm_enabled: bool,
     #[serde(default)]
     pub last_seen_wall_time: Option<i64>,
@@ -178,6 +253,19 @@ mod tests {
             value: "0xabc".into(),
         });
         assert_eq!(hash.as_deref(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn rejects_empty_device_id() {
+        for value in ["", "   "] {
+            assert_eq!(
+                hash_fingerprint(&Fingerprint {
+                    kind: KIND_DEVICE_ID.into(),
+                    value: value.into(),
+                }),
+                None
+            );
+        }
     }
 
     #[test]

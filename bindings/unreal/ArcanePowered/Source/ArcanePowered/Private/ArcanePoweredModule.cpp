@@ -21,6 +21,7 @@ DEFINE_LOG_CATEGORY(LogArcanePowered);
 
 void FArcanePoweredModule::StartupModule()
 {
+	bShuttingDown.Store(false);
 	const FString LibraryPath = ResolveNativeLibraryPath();
 	if (LibraryPath.IsEmpty() || !FPaths::FileExists(LibraryPath))
 	{
@@ -32,6 +33,7 @@ void FArcanePoweredModule::StartupModule()
 		return;
 	}
 
+	FRWScopeLock Lock(NativeLock, SLT_Write);
 	NativeDllHandle = FPlatformProcess::GetDllHandle(*LibraryPath);
 	if (NativeDllHandle == nullptr)
 	{
@@ -42,6 +44,7 @@ void FArcanePoweredModule::StartupModule()
 	bSymbolsLoaded = LoadSymbols();
 	if (!bSymbolsLoaded)
 	{
+		ClearSymbols();
 		FPlatformProcess::FreeDllHandle(NativeDllHandle);
 		NativeDllHandle = nullptr;
 		return;
@@ -52,16 +55,62 @@ void FArcanePoweredModule::StartupModule()
 
 void FArcanePoweredModule::ShutdownModule()
 {
+	bShuttingDown.Store(true);
+	FRWScopeLock Lock(NativeLock, SLT_Write);
 	if (NativeDllHandle != nullptr)
 	{
 		if (bSymbolsLoaded && ArcaneIsInitialized != nullptr && ArcaneIsInitialized() == 1 && ArcaneShutdown != nullptr)
 		{
 			ArcaneShutdown();
 		}
+		ClearSymbols();
 		FPlatformProcess::FreeDllHandle(NativeDllHandle);
 		NativeDllHandle = nullptr;
 		bSymbolsLoaded = false;
 	}
+}
+
+void FArcanePoweredModule::ClearSymbols()
+{
+	ArcaneInit = nullptr;
+	ArcaneIsInitialized = nullptr;
+	ArcaneShutdown = nullptr;
+	ArcaneRefresh = nullptr;
+	ArcaneFrame = nullptr;
+	ArcaneSetGraphics = nullptr;
+	ArcaneOwnership = nullptr;
+	ArcaneUserId = nullptr;
+	ArcaneGameId = nullptr;
+	ArcaneDeviceHash = nullptr;
+	ArcaneSessionJson = nullptr;
+	ArcaneLastErrorJson = nullptr;
+	ArcaneAchievementsJson = nullptr;
+	ArcaneAchievementUnlock = nullptr;
+	ArcaneAchievementIsUnlocked = nullptr;
+	ArcaneFriendsJson = nullptr;
+	ArcaneFriendRequest = nullptr;
+	ArcaneSavesListJson = nullptr;
+	ArcaneSavesRead = nullptr;
+	ArcaneSavesWrite = nullptr;
+	ArcaneSavesDelete = nullptr;
+	ArcaneSavesStatusJson = nullptr;
+	ArcaneSavesFlush = nullptr;
+	ArcaneLobbyCreate = nullptr;
+	ArcaneLobbyCreateJson = nullptr;
+	ArcaneLobbyJoinCode = nullptr;
+	ArcaneLobbyJoin = nullptr;
+	ArcaneLobbyGet = nullptr;
+	ArcaneLobbyInvite = nullptr;
+	ArcaneLobbyLeave = nullptr;
+	ArcaneLobbyClose = nullptr;
+	ArcaneLaunchJoinCode = nullptr;
+	ArcaneLobbyEventsJson = nullptr;
+	ArcaneNetOpen = nullptr;
+	ArcaneNetSend = nullptr;
+	ArcaneNetReceive = nullptr;
+	ArcaneNetEventsJson = nullptr;
+	ArcaneNetClose = nullptr;
+	ArcaneNetIsOpen = nullptr;
 }
 
 FArcanePoweredModule& FArcanePoweredModule::Get()

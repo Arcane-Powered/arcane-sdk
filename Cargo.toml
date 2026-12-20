@@ -24,12 +24,35 @@ hex = "0.4"
 dirs = "6"
 uuid = { version = "1", features = ["v4"] }
 jsonwebtoken = { version = "9", default-features = false, features = ["use_pem"] }
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq = { version = "2", default-features = false }
 open = "5"
 base64 = "0.22"
 
+[features]
+dev-overrides = []
+
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "loopback"
+required-features = ["dev-overrides"]
+
+[[test]]
+name = "inert"
+required-features = ["dev-overrides"]
+
+[[test]]
+name = "saves"
+required-features = ["dev-overrides"]
+
+[[test]]
+name = "owned_ticket"
+required-features = ["dev-overrides"]
+
+[[test]]
+name = "ticket_resolution"
+required-features = ["dev-overrides"]
 
 # Cargo strips release builds by default, and the result has a misaligned string
 # table that recent macOS refuses to load ("mis-aligned LINKEDIT string pool").
