@@ -4,7 +4,7 @@ description: "Run your game outside the Arcane launcher, with the launch ids set
 keywords: ["local development", "ARCANE_GAME_ID", "ARCANE_USER_ID", "testing", "environment"]
 ---
 
-Arcane Powered sets `ARCANE_GAME_ID` and `ARCANE_USER_ID` on your game process when it launches it from the player's library. Running your build from an IDE or a terminal skips the launcher, so nothing sets them and `init` fails with `missing_game_id`. Set them yourself and everything else works the same way.
+Arcane Powered sets `ARCANE_GAME_ID` and `ARCANE_USER_ID` on your game process when it launches it from the player's library. Running your build from an IDE or a terminal skips the launcher, so nothing sets them and `init` fails with `missing_game_id`. Set them yourself; the calls that need the launch token still fail (see below).
 
 ## What you need
 
@@ -19,7 +19,7 @@ export ARCANE_GAME_ID=9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413
 cargo run
 ```
 
-Set the same pair in your IDE's run configuration, or in your engine's launch profile, and your game boots exactly as it does from the library.
+Set it in your IDE's run configuration or your engine's launch profile too.
 
 | Variable | Who sets it | Effect |
 |----------|-------------|--------|
@@ -30,7 +30,7 @@ Arcane Powered also sets `ARCANE_SDK_TOKEN`, a secret valid for that one launch.
 
 Leaving `ARCANE_USER_ID` unset is the simpler local setup: sign in to the desktop app, and the SDK follows whichever account is signed in. Set it when several accounts have tickets on the machine and you want a specific one.
 
-A malformed `ARCANE_USER_ID` — anything outside ASCII letters, digits and `-`, or over 256 bytes — is ignored rather than reported, and the SDK falls back to `session.json`. The variable only picks a file; the ticket in it is verified in full either way, so naming an account proves nothing.
+A malformed `ARCANE_USER_ID` — anything outside ASCII letters, digits and `-`, or over 256 bytes — is ignored rather than reported, and the SDK falls back to `session.json`.
 
 ## Errors you are likely to hit
 
@@ -56,4 +56,4 @@ These are separate from the two launch variables: they change where the SDK look
 | `ARCANE_OFFLINE_ONLY` | `1` or `true`: never contact or launch the Arcane desktop app. A missing or expired ticket surfaces directly instead of triggering a refresh, and the play session is disabled. |
 | `ARCANE_SESSION_TICK_MS` | Shorten the 60-second session heartbeat so a test does not have to wait for it. |
 
-`ARCANE_GAME_ID` and `ARCANE_USER_ID` are the exception to that rule: they **are** set in production, by the desktop app. `ARCANE_OFFLINE_ONLY` is the one to reach for when testing your error handling — it can only make a check fail earlier, never let one pass.
+`ARCANE_OFFLINE_ONLY` is the one to reach for when testing your error handling — it can only make a check fail earlier, never let one pass.

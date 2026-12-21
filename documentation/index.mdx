@@ -46,10 +46,4 @@ The client then holds what your game needs for the rest of the session — the s
 
 ## Game id
 
-Each title has a **game id** in the Arcane portal. You never pass it to `ArcaneClient::init`: Arcane Powered sets it in `ARCANE_GAME_ID` on the game process, and `game_id()` reports that value. You only reach for the portal value during [local development](/concepts/local-development), when you start the game yourself and set the variable by hand.
-
-The id identifies your game to Arcane Powered — it is not a hand-picked slug or package name, and it is not a secret: it names your title, and ownership is proven by the signed ticket the SDK checks, never by knowing the id.
-
-## Shipped today
-
-Ownership is the first platform surface in this crate. More Arcane Powered capabilities land in the same SDK as they ship — one dependency, one integration story.
+Each title has a **game id** in the portal. Arcane Powered passes it to your game in `ARCANE_GAME_ID`; you never pass it to `init`. See [Ownership](/concepts/ownership#game-id).

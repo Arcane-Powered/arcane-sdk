@@ -60,8 +60,6 @@ The ticket file's own `device_hash` field is not checked. It is unsigned, so it 
 
 The no-fallback rule matters on shared machines. A ticket belonging to a different account is correctly signed and correctly bound to the device, so nothing else would reject it — only the account check does.
 
-Naming an account is not a way past the check: the variable selects a file, and the ticket in that file is verified in full.
-
 ## Desktop refresh errors
 
 When init must refresh online, the desktop (and cloud) can return distinct failures:

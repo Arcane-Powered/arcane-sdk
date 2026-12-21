@@ -15,7 +15,7 @@ Link the SDK, build one client at launch, keep it for the session. That is the f
 - [Rust](https://rustup.rs/) (edition 2021), or a native engine that can load the C ABI
 - The Arcane desktop app is installed (init opens it when a ticket must be refreshed online)
 
-Arcane Powered sets `ARCANE_GAME_ID` and `ARCANE_USER_ID` on your game process when it launches it, so a shipped game needs nothing else. To run your build outside the launcher, you set those variables yourself — see [Local development](/concepts/local-development).
+To run your build outside the launcher, see [Local development](/concepts/local-development).
 
 ## Get started
 
@@ -25,7 +25,7 @@ Arcane Powered sets `ARCANE_GAME_ID` and `ARCANE_USER_ID` on your game process w
 
     ```toml Cargo.toml
     [dependencies]
-    arcane-sdk = "0.19"
+    arcane-sdk = "0.20"
     ```
 
     Engines (Unity / Unreal / C++): build the shared library, include `include/arcane_sdk.h`, and load the [C ABI](/reference/c-abi).
@@ -55,7 +55,7 @@ Arcane Powered sets `ARCANE_GAME_ID` and `ARCANE_USER_ID` on your game process w
     ```
   </Step>
   <Step title="Read state from the client, not from new calls">
-    The client holds the result in memory. Nothing downstream needs the game id again.
+    The client holds the result in memory.
 
     ```rust
     client.user_id();          // Option<&str> — the signed-in Arcane account
@@ -86,7 +86,7 @@ Arcane Powered sets `ARCANE_GAME_ID` and `ARCANE_USER_ID` on your game process w
     arcane_sdk_frame();
     ```
 
-    Nothing else is needed. Sampling happens in 30-second windows, only while the player allows it in the Arcane desktop app, and a game that never calls `frame()` simply reports no FPS. See [Session](/concepts/session).
+    A game that never calls `frame()` simply reports no FPS. See [Session](/concepts/session).
   </Step>
 </Steps>
 
@@ -95,11 +95,7 @@ Arcane Powered sets `ARCANE_GAME_ID` and `ARCANE_USER_ID` on your game process w
 </Check>
 
 <Note>
-  Ownership is never revalidated on its own: a session that runs for hours and wants to re-confirm it calls `refresh()` explicitly. The client does run one lightweight thread for the play session — asleep about 59 seconds out of 60 — which reports playtime and FPS samples and never blocks your game. See [Client](/concepts/client) and [Session](/concepts/session).
-</Note>
-
-<Note>
-  **Changed in 0.10.** `init` takes no argument. Arcane Powered passes the game id in `ARCANE_GAME_ID` and the signed-in account in `ARCANE_USER_ID` when it launches your game, and the SDK reads both. A game started without `ARCANE_GAME_ID` fails with the new `missing_game_id` code. `game_id()` still answers with that id. To run your build by hand, set the variables yourself — see [Local development](/concepts/local-development).
+  The client does not revalidate ownership on its own; call `refresh()` to re-check. See [Client](/concepts/client).
 </Note>
 
 ## Handle failures
@@ -132,9 +128,3 @@ match ArcaneClient::init() {
 - [Client](/concepts/client) — lifecycle, what is cached, when to refresh
 - [Local development](/concepts/local-development) — run your build outside the launcher
 - [Session](/concepts/session) — playtime, FPS sampling, `shutdown`
-- [Achievements](/concepts/achievements) — `client.achievements().unlock("first-blood")?`, one line, idempotent
-- [Friends](/concepts/friends) — `client.friends().list()?`, with `online` and `in_game`
-- [Lobbies](/concepts/lobbies) — `client.p2p().create_lobby(...)?`, a join code, invites, and your own netcode
-- [Ownership model](/concepts/ownership) — what init does under the hood
-- [Errors](/concepts/errors) — this code → this problem → this fix
-- [Rust API](/reference/rust-api) · [C ABI](/reference/c-abi)
