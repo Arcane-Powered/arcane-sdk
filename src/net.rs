@@ -51,6 +51,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const UDP_HELLO_PERIOD: Duration = Duration::from_secs(2);
 const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_INBOX_MESSAGES: usize = 4096;
+const MESSAGE_OVERHEAD_BYTES: usize = 64;
+const MAX_INBOX_EVENTS: usize = 1024;
 
 /// Which of the two channels a message travels on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -212,7 +215,8 @@ struct WirePeer {
 #[derive(Default)]
 struct Inbox {
     messages: VecDeque<NetMessage>,
-    events: VecDeque<NetEvent>,
+    events: VecDeque<(u64, NetEvent)>,
+    next_event_seq: u64,
     queued_bytes: usize,
     closed: bool,
 }
@@ -232,7 +236,10 @@ impl Link {
         if inbox.closed {
             return;
         }
-        if inbox.queued_bytes + message.data.len() > MAX_QUEUED_BYTES {
+        let cost = message.data.len().saturating_add(MESSAGE_OVERHEAD_BYTES);
+        if inbox.messages.len() >= MAX_INBOX_MESSAGES
+            || inbox.queued_bytes.saturating_add(cost) > MAX_QUEUED_BYTES
+        {
             if message.channel == Channel::Unreliable {
                 return;
             }
@@ -240,14 +247,35 @@ impl Link {
             self.stop("receive_overflow");
             return;
         }
-        inbox.queued_bytes += message.data.len();
+        inbox.queued_bytes += cost;
         inbox.messages.push_back(message);
     }
 
     fn push_event(&self, event: NetEvent) {
         let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
         if !inbox.closed {
-            inbox.events.push_back(event);
+            while inbox.events.len() >= MAX_INBOX_EVENTS {
+                let victim = inbox
+                    .events
+                    .iter()
+                    .position(|(_, ev)| matches!(ev, NetEvent::Quality { .. }))
+                    .or_else(|| {
+                        inbox.events.iter().position(|(_, ev)| {
+                            !matches!(
+                                ev,
+                                NetEvent::Closed { .. } | NetEvent::PeerDisconnected { .. }
+                            )
+                        })
+                    });
+                if let Some(pos) = victim {
+                    inbox.events.remove(pos);
+                } else {
+                    break;
+                }
+            }
+            inbox.next_event_seq += 1;
+            let seq = inbox.next_event_seq;
+            inbox.events.push_back((seq, event));
         }
     }
 
@@ -259,9 +287,14 @@ impl Link {
             let _ = tcp.shutdown(Shutdown::Both);
         }
         let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-        inbox.events.push_back(NetEvent::Closed {
-            reason: reason.to_string(),
-        });
+        inbox.next_event_seq += 1;
+        let seq = inbox.next_event_seq;
+        inbox.events.push_back((
+            seq,
+            NetEvent::Closed {
+                reason: reason.to_string(),
+            },
+        ));
         inbox.closed = true;
     }
 
@@ -401,7 +434,8 @@ impl<'a> Net<'a> {
         let link = self.state.current()?;
         let mut inbox = link.inbox.lock().unwrap_or_else(|e| e.into_inner());
         let message = inbox.messages.pop_front()?;
-        inbox.queued_bytes -= message.data.len();
+        let cost = message.data.len().saturating_add(MESSAGE_OVERHEAD_BYTES);
+        inbox.queued_bytes = inbox.queued_bytes.saturating_sub(cost);
         Some(message)
     }
 
@@ -411,7 +445,7 @@ impl<'a> Net<'a> {
             return Vec::new();
         };
         let mut inbox = link.inbox.lock().unwrap_or_else(|e| e.into_inner());
-        inbox.events.drain(..).collect()
+        inbox.events.drain(..).map(|(_, event)| event).collect()
     }
 
     pub(crate) fn receive_into(&self, buf: &mut [u8]) -> ReceiveInto {
@@ -428,7 +462,8 @@ impl<'a> Net<'a> {
         let Some(message) = inbox.messages.pop_front() else {
             return ReceiveInto::Empty;
         };
-        inbox.queued_bytes -= message.data.len();
+        let cost = message.data.len().saturating_add(MESSAGE_OVERHEAD_BYTES);
+        inbox.queued_bytes = inbox.queued_bytes.saturating_sub(cost);
         buf[..message.data.len()].copy_from_slice(&message.data);
         ReceiveInto::Received {
             peer: message.peer,
@@ -437,19 +472,24 @@ impl<'a> Net<'a> {
         }
     }
 
-    pub(crate) fn events_json(&self) -> (String, usize) {
+    pub(crate) fn events_json(&self) -> (String, Option<u64>) {
         let Some(link) = self.state.current() else {
-            return (render_events(std::iter::empty()), 0);
+            return (render_events(std::iter::empty()), None);
         };
         let inbox = link.inbox.lock().unwrap_or_else(|e| e.into_inner());
-        (render_events(inbox.events.iter()), inbox.events.len())
+        let through = inbox.events.back().map(|(seq, _)| *seq);
+        (
+            render_events(inbox.events.iter().map(|(_, ev)| ev)),
+            through,
+        )
     }
 
-    pub(crate) fn discard_events(&self, count: usize) {
+    pub(crate) fn discard_events(&self, through: u64) {
         if let Some(link) = self.state.current() {
             let mut inbox = link.inbox.lock().unwrap_or_else(|e| e.into_inner());
-            let count = count.min(inbox.events.len());
-            inbox.events.drain(..count);
+            while inbox.events.front().is_some_and(|(seq, _)| *seq <= through) {
+                inbox.events.pop_front();
+            }
         }
     }
 
@@ -675,7 +715,9 @@ fn read_udp(link: Arc<Link>) {
                 let _ = link.udp.send_to(&link.udp_hello, link.desktop_udp);
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(_) => {}
+            Err(_) => {
+                thread::sleep(Duration::from_millis(10));
+            }
         }
     }
 }
@@ -687,6 +729,9 @@ fn handle_frame(link: &Link, kind: u8, peer: u16, data: &[u8], channel: Channel)
             channel,
             data: data.to_vec(),
         });
+        return;
+    }
+    if channel == Channel::Unreliable {
         return;
     }
     let Ok(body) = serde_json::from_slice::<WirePeer>(data) else {

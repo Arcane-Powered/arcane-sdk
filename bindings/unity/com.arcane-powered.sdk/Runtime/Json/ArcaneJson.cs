@@ -175,7 +175,7 @@ namespace ArcanePowered.Json
 
             int index = 0;
             SkipWhitespace(text, ref index);
-            ArcaneJson value = ParseValue(text, ref index);
+            ArcaneJson value = ParseValue(text, ref index, 0);
             SkipWhitespace(text, ref index);
             if (index != text.Length)
             {
@@ -200,7 +200,9 @@ namespace ArcanePowered.Json
             }
         }
 
-        private static ArcaneJson ParseValue(string text, ref int index)
+        private const int MaxDepth = 64;
+
+        private static ArcaneJson ParseValue(string text, ref int index, int depth)
         {
             if (index >= text.Length)
             {
@@ -211,9 +213,17 @@ namespace ArcanePowered.Json
             switch (c)
             {
                 case '{':
-                    return ParseObject(text, ref index);
+                    if (depth + 1 > MaxDepth)
+                    {
+                        throw new FormatException("JSON nesting exceeds maximum depth of " + MaxDepth + ".");
+                    }
+                    return ParseObject(text, ref index, depth + 1);
                 case '[':
-                    return ParseArray(text, ref index);
+                    if (depth + 1 > MaxDepth)
+                    {
+                        throw new FormatException("JSON nesting exceeds maximum depth of " + MaxDepth + ".");
+                    }
+                    return ParseArray(text, ref index, depth + 1);
                 case '"':
                     return new ArcaneJson(ArcaneJsonKind.String, ParseString(text, ref index));
                 case 't':
@@ -230,7 +240,7 @@ namespace ArcanePowered.Json
             }
         }
 
-        private static ArcaneJson ParseObject(string text, ref int index)
+        private static ArcaneJson ParseObject(string text, ref int index, int depth)
         {
             index++; // '{'
             var members = new Dictionary<string, ArcaneJson>(StringComparer.Ordinal);
@@ -259,7 +269,7 @@ namespace ArcanePowered.Json
 
                 index++;
                 SkipWhitespace(text, ref index);
-                members[key] = ParseValue(text, ref index);
+                members[key] = ParseValue(text, ref index, depth);
                 SkipWhitespace(text, ref index);
 
                 if (index >= text.Length)
@@ -283,7 +293,7 @@ namespace ArcanePowered.Json
             }
         }
 
-        private static ArcaneJson ParseArray(string text, ref int index)
+        private static ArcaneJson ParseArray(string text, ref int index, int depth)
         {
             index++; // '['
             var items = new List<ArcaneJson>();
@@ -298,7 +308,7 @@ namespace ArcanePowered.Json
             while (true)
             {
                 SkipWhitespace(text, ref index);
-                items.Add(ParseValue(text, ref index));
+                items.Add(ParseValue(text, ref index, depth));
                 SkipWhitespace(text, ref index);
 
                 if (index >= text.Length)

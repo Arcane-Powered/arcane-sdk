@@ -18,6 +18,7 @@ pub(crate) const DEFAULT_SDK_HTTP_PORT: u16 = 39284;
 
 /// Overrides the loopback port. Intended for tests and QA — a game should never
 /// set it.
+#[cfg(feature = "dev-overrides")]
 pub(crate) const SDK_PORT_ENV: &str = "ARCANE_SDK_PORT";
 
 /// When set to `1` / `true`, the SDK never contacts or launches Arcane desktop:
@@ -44,9 +45,6 @@ pub(crate) struct HealthResponse {
     pub ok: bool,
     #[serde(default)]
     pub authenticated: bool,
-    /// Added by newer Arcane desktop builds; absent on older ones.
-    #[serde(default)]
-    pub user_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,22 +52,6 @@ struct OwnershipRefreshOk {
     ok: bool,
     #[serde(default)]
     drm_enabled: bool,
-    /// Added by newer Arcane desktop builds; absent on older ones.
-    #[serde(default)]
-    user_id: Option<String>,
-    /// Echo of the game id in the request path. Read for diagnostics only — the
-    /// SDK already knows the id it read from `ARCANE_GAME_ID`.
-    #[serde(default)]
-    #[allow(dead_code)]
-    game_id: Option<String>,
-}
-
-/// What a successful refresh told us. Every field beyond `drm_enabled` is
-/// best-effort — an older desktop leaves them `None` and the SDK still works.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct RefreshOutcome {
-    pub drm_enabled: bool,
-    pub user_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,18 +62,29 @@ pub(crate) struct SdkErrorBody {
 }
 
 pub(crate) fn offline_only() -> bool {
-    matches!(
-        env::var(OFFLINE_ONLY_ENV).ok().as_deref().map(str::trim),
-        Some("1") | Some("true")
-    )
+    #[cfg(feature = "dev-overrides")]
+    {
+        return matches!(
+            env::var(OFFLINE_ONLY_ENV).ok().as_deref().map(str::trim),
+            Some("1") | Some("true")
+        );
+    }
+    #[cfg(not(feature = "dev-overrides"))]
+    {
+        false
+    }
 }
 
 pub(crate) fn sdk_http_port() -> u16 {
-    env::var(SDK_PORT_ENV)
+    #[cfg(feature = "dev-overrides")]
+    if let Some(port) = env::var(SDK_PORT_ENV)
         .ok()
         .and_then(|raw| raw.trim().parse::<u16>().ok())
         .filter(|port| *port != 0)
-        .unwrap_or(DEFAULT_SDK_HTTP_PORT)
+    {
+        return port;
+    }
+    DEFAULT_SDK_HTTP_PORT
 }
 
 fn sdk_token() -> Option<String> {
@@ -114,8 +107,11 @@ fn base_url() -> String {
 
 fn http_agent(read_timeout: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout_connect(Duration::from_secs(2))
+        .timeout_write(Duration::from_secs(10))
         .timeout_read(read_timeout)
+        .timeout(read_timeout + Duration::from_secs(12))
         .build()
 }
 
@@ -197,7 +193,16 @@ fn call_json<T: DeserializeOwned>(
     body: Option<Value>,
     url: String,
 ) -> Result<T, DesktopCall> {
-    let request = authorize(request);
+    call_json_with_auth(request, body, url, true)
+}
+
+fn call_json_with_auth<T: DeserializeOwned>(
+    request: ureq::Request,
+    body: Option<Value>,
+    url: String,
+    send_auth: bool,
+) -> Result<T, DesktopCall> {
+    let request = if send_auth { authorize(request) } else { request };
     let sent = match body {
         Some(value) => request
             .set("Content-Type", "application/json")
@@ -330,14 +335,22 @@ pub(crate) fn get_bytes(path: &str, read_timeout: Duration) -> Result<Vec<u8>, D
             },
         });
     }
+    const MAX_DESKTOP_BYTES: u64 = 64 * 1024 * 1024;
     let mut bytes = Vec::new();
     response
         .into_reader()
+        .take(MAX_DESKTOP_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| DesktopCall {
-            url,
+            url: url.clone(),
             failure: CallFailure::Transport(e.to_string()),
         })?;
+    if bytes.len() as u64 > MAX_DESKTOP_BYTES {
+        return Err(DesktopCall {
+            url,
+            failure: CallFailure::Transport("desktop response exceeded 64 MiB limit".into()),
+        });
+    }
     Ok(bytes)
 }
 
@@ -393,7 +406,9 @@ pub(crate) fn put_bytes_json<T: DeserializeOwned>(
 
 /// Probe whether the Arcane desktop SDK server is listening.
 pub(crate) fn probe_health() -> Result<HealthResponse, SdkError> {
-    get_json::<HealthResponse>(HEALTH_PATH, DEFAULT_READ_TIMEOUT).map_err(health_error)
+    let url = format!("{}{HEALTH_PATH}", base_url());
+    let request = http_agent(DEFAULT_READ_TIMEOUT).get(&url);
+    call_json_with_auth::<HealthResponse>(request, None, url, false).map_err(health_error)
 }
 
 fn health_error(call: DesktopCall) -> SdkError {
@@ -651,7 +666,7 @@ fn unknown_desktop_error(body: &SdkErrorBody) -> SdkError {
 }
 
 /// Ask the desktop to refresh (or issue) an ownership ticket for `game_id`.
-pub(crate) fn refresh_ownership_via_desktop(game_id: &str) -> Result<RefreshOutcome, SdkError> {
+pub(crate) fn refresh_ownership_via_desktop(game_id: &str) -> Result<(), SdkError> {
     let health = ensure_arcane_desktop(game_id)?;
 
     if !health.ok {
@@ -686,10 +701,7 @@ pub(crate) fn refresh_ownership_via_desktop(game_id: &str) -> Result<RefreshOutc
         .with_context("game_id", game_id));
     }
 
-    Ok(RefreshOutcome {
-        drm_enabled: parsed.drm_enabled,
-        user_id: parsed.user_id.or(health.user_id),
-    })
+    Ok(())
 }
 
 fn refresh_error(call: DesktopCall) -> SdkError {
@@ -751,7 +763,6 @@ mod tests {
             assert_eq!(err.code(), wire);
             assert!(err.hint().is_some());
             assert!(!err.is_retryable());
-            assert!(!err.should_refresh_via_desktop());
         }
     }
 

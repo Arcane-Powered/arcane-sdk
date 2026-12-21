@@ -47,7 +47,7 @@ Full table: [Errors](/concepts/errors).
 
 ## Developer and QA overrides
 
-These are separate from the two launch variables: they change where the SDK looks and who it talks to. **Never set them in a shipped game.**
+These are separate from the two launch variables: they change where the SDK looks and who it talks to. They only work in a build compiled with the `dev-overrides` cargo feature; a normal build ignores them. **Never set them in a shipped game.**
 
 | Variable | Effect |
 |----------|--------|

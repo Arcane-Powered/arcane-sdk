@@ -258,14 +258,6 @@ impl SdkError {
         value.to_string()
     }
 
-    /// Whether init should attempt a desktop ownership refresh for this error.
-    pub(crate) fn should_refresh_via_desktop(&self) -> bool {
-        matches!(
-            self.code,
-            ErrorCode::TicketMissing | ErrorCode::TicketExpired
-        )
-    }
-
     /// Whether this is the desktop app telling us *it* could not reach the
     /// cloud — the one refresh failure the cached ticket is allowed to answer.
     ///
@@ -533,13 +525,5 @@ mod tests {
         assert_eq!(SdkError::invalid_argument("x").code(), "invalid_argument");
         assert_eq!(SdkError::invalid_game_id("x").code(), "invalid_game_id");
         assert_eq!(SdkError::missing_game_id("x").code(), "missing_game_id");
-    }
-
-    #[test]
-    fn only_ticket_gaps_trigger_a_desktop_refresh() {
-        assert!(SdkError::ticket_missing("x").should_refresh_via_desktop());
-        assert!(SdkError::ticket_expired("x").should_refresh_via_desktop());
-        assert!(!SdkError::ticket_invalid("x").should_refresh_via_desktop());
-        assert!(!SdkError::not_owned("x").should_refresh_via_desktop());
     }
 }

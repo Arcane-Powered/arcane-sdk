@@ -48,17 +48,21 @@ const MIN_WAIT: Duration = Duration::from_millis(50);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const END_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_PENDING_SAMPLES: usize = 16;
-const THREAD_STACK_BYTES: usize = 64 * 1024;
+const THREAD_STACK_BYTES: usize = 512 * 1024;
 
+#[cfg(feature = "dev-overrides")]
 pub(crate) const SESSION_TICK_ENV: &str = "ARCANE_SESSION_TICK_MS";
 
 fn tick_period() -> Duration {
-    std::env::var(SESSION_TICK_ENV)
+    #[cfg(feature = "dev-overrides")]
+    if let Some(ms) = std::env::var(SESSION_TICK_ENV)
         .ok()
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .filter(|ms| *ms > 0)
-        .map(|ms| Duration::from_millis(ms).max(MIN_WAIT))
-        .unwrap_or(TICK)
+    {
+        return Duration::from_millis(ms).max(MIN_WAIT);
+    }
+    TICK
 }
 
 /// Whether the SDK is tracking this play session.

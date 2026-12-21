@@ -155,6 +155,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Arcane|Net")
 	bool IsNetOpen() const;
 
+	// Thread-safe static entry points for background async actions (no UObject access).
+	static bool UnlockAchievementNative(const FString& Key, FArcaneError& OutError);
+	static bool ListAchievementsNative(TArray<FArcaneAchievement>& OutAchievements, FArcaneError& OutError);
+	static bool WriteSaveStringNative(const FString& Slot, const FString& Text, FArcaneError& OutError);
+	static bool ReadSaveStringNative(const FString& Slot, FString& OutText, bool& bOutFound, FArcaneError& OutError);
+	static bool ListSavesNative(TArray<FArcaneSaveSlot>& OutSlots, FArcaneError& OutError);
+	static bool ListFriendsNative(TArray<FArcaneFriend>& OutFriends, FArcaneError& OutError);
+	static bool CreateLobbyNative(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError);
+	static bool JoinLobbyByCodeNative(const FString& JoinCode, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError);
+
 private:
 #if ENGINE_MAJOR_VERSION >= 5
 	FTSTicker::FDelegateHandle TickerHandle;

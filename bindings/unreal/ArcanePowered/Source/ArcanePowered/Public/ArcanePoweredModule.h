@@ -2,7 +2,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "HAL/CriticalSection.h"
+#include "Misc/ScopeRWLock.h"
 #include "Modules/ModuleManager.h"
+#include "Templates/Atomic.h"
 
 DECLARE_LOG_CATEGORY_EXTERN(LogArcanePowered, Log, All);
 
@@ -21,7 +24,27 @@ public:
 	static bool IsAvailable();
 
 	/** True when the native shared library was found and all required exports resolved. */
-	bool IsNativeLibraryLoaded() const { return NativeDllHandle != nullptr && bSymbolsLoaded; }
+	bool IsNativeLibraryLoaded() const { return !bShuttingDown.Load() && NativeDllHandle != nullptr && bSymbolsLoaded; }
+
+	/**
+	 * Run Fn under a shared read lock while the native library is loaded and
+	 * not shutting down, so background async tasks cannot race ShutdownModule().
+	 */
+	template <typename FnType>
+	bool WithNativeReadLock(FnType&& Fn) const
+	{
+		if (bShuttingDown.Load())
+		{
+			return false;
+		}
+		FRWScopeLock Lock(NativeLock, SLT_ReadOnly);
+		if (bShuttingDown.Load() || NativeDllHandle == nullptr || !bSymbolsLoaded)
+		{
+			return false;
+		}
+		Fn(*this);
+		return true;
+	}
 
 	// ── Resolved C ABI function pointers ────────────────────────────────────
 	using FnInit = int (*)(char*, size_t);
@@ -94,9 +117,12 @@ public:
 	FnNetIsOpen ArcaneNetIsOpen = nullptr;
 
 private:
+	mutable FRWLock NativeLock;
+	TAtomic<bool> bShuttingDown{false};
 	void* NativeDllHandle = nullptr;
 	bool bSymbolsLoaded = false;
 
 	FString ResolveNativeLibraryPath() const;
 	bool LoadSymbols();
+	void ClearSymbols();
 };

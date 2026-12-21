@@ -2,25 +2,22 @@
 
 use std::fs;
 
+use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::jwk::Jwk;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 
-use crate::device::{device_hashes, now_unix, short_hashes, CachedTicketFile};
+use crate::device::{device_hashes, live_machine_hash, now_unix, short_hashes, CachedTicketFile};
 use crate::error::{OwnershipStatus, SdkError};
 use crate::paths::{jwks_path, resolve_ticket};
 
 const ISS: &str = "arcane-drm";
 const AUD: &str = "arcane-game-sdk";
 const CLOCK_SKEW_SECS: i64 = 300;
+const PINNED_JWKS_JSON: Option<&str> = option_env!("ARCANE_PINNED_DRM_JWKS_JSON");
 
 /// The `dev` claim: one fingerprint, or every fingerprint the account could
 /// present when the ticket was minted.
-///
-/// The backend emits a list so a key rotation does not invalidate tickets that
-/// are already cached; older backends emitted a bare string. Both shapes are
-/// accepted, and a build that only understood the string would reject every
-/// ticket the current backend mints.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum DevClaim {
@@ -42,12 +39,18 @@ impl DevClaim {
 pub(crate) struct OwnershipTicketClaims {
     pub sub: String,
     pub gid: String,
+    #[serde(default)]
     pub own: bool,
+    #[serde(default)]
+    pub drm: Option<bool>,
+    #[serde(default)]
+    pub mid: Option<String>,
     pub iat: i64,
     pub nbf: i64,
     pub exp: i64,
     pub jti: String,
-    pub dev: DevClaim,
+    #[serde(default)]
+    pub dev: Option<DevClaim>,
     pub ver: i64,
     #[serde(default)]
     pub acc: Option<String>,
@@ -57,9 +60,6 @@ pub(crate) struct OwnershipTicketClaims {
     pub aud: Option<serde_json::Value>,
 }
 
-/// A ticket that passed every check, and the fingerprint it turned out to be
-/// bound to — which of this machine's fingerprints matched, not whichever one
-/// happens to be listed first.
 #[derive(Debug, Clone)]
 pub(crate) struct VerifiedTicket {
     pub claims: OwnershipTicketClaims,
@@ -83,69 +83,87 @@ struct Jwks {
 }
 
 fn load_decoding_key(kid: Option<&str>) -> Result<DecodingKey, SdkError> {
-    let path = jwks_path()?;
-    let raw = fs::read_to_string(&path).map_err(|e| {
-        SdkError::ticket_invalid(format!("The local JWKS verification keys are missing: {e}"))
-            .with_hint(
-                "Open the Arcane desktop app once while online — it downloads jwks.json \
-                 alongside the ticket.",
-            )
-            .with_context("path", path.display())
-    })?;
-    let jwks: Jwks = serde_json::from_str(&raw).map_err(|e| {
-        SdkError::ticket_invalid(format!("The local JWKS cache is not valid JSON: {e}"))
-            .with_hint("Delete the file and let Arcane desktop re-download it.")
-            .with_context("path", path.display())
+    let kid = kid.map(str::trim).filter(|k| !k.is_empty()).ok_or_else(|| {
+        SdkError::ticket_invalid("The ticket header is missing a signing key id (`kid`).")
+            .with_hint("Refresh via Arcane desktop to obtain a newly signed ticket.")
     })?;
 
-    let key_jwk = match kid {
-        Some(kid) => jwks
-            .keys
-            .into_iter()
-            .find(|k| k.get("kid").and_then(|v| v.as_str()) == Some(kid))
-            .ok_or_else(|| {
-                SdkError::ticket_invalid(
-                    "The ticket was signed with a key that is not in the local JWKS cache.",
-                )
-                .with_hint("Refresh online via Arcane desktop to pick up rotated signing keys.")
-                .with_context("kid", kid)
-                .with_context("path", path.display())
-            })?,
-        None => jwks.keys.into_iter().next().ok_or_else(|| {
-            SdkError::ticket_invalid("The local JWKS cache contains no keys.")
-                .with_hint("Delete the file and let Arcane desktop re-download it.")
-                .with_context("path", path.display())
-        })?,
+    let (source_label, raw) = match PINNED_JWKS_JSON.filter(|s| !s.trim().is_empty()) {
+        Some(pinned) => ("pinned_jwks".to_string(), pinned.to_string()),
+        None => {
+            let path = jwks_path()?;
+            let content = fs::read_to_string(&path).map_err(|e| {
+                SdkError::ticket_invalid(format!("The local JWKS verification keys are missing: {e}"))
+                    .with_hint(
+                        "Open the Arcane desktop app once while online — it downloads jwks.json \
+                         alongside the ticket.",
+                    )
+                    .with_context("path", path.display())
+            })?;
+            (path.display().to_string(), content)
+        }
     };
+
+    let jwks: Jwks = serde_json::from_str(&raw).map_err(|e| {
+        SdkError::ticket_invalid(format!("The JWKS verification keys are not valid JSON: {e}"))
+            .with_hint("Delete jwks.json and let Arcane desktop re-download it.")
+            .with_context("source", &source_label)
+    })?;
+
+    let key_jwk = jwks
+        .keys
+        .into_iter()
+        .find(|k| k.get("kid").and_then(|v| v.as_str()) == Some(kid))
+        .ok_or_else(|| {
+            SdkError::ticket_invalid(
+                "The ticket was signed with a key that is not in the trusted JWKS.",
+            )
+            .with_hint("Refresh online via Arcane desktop to pick up rotated signing keys.")
+            .with_context("kid", kid)
+            .with_context("source", &source_label)
+        })?;
+
+    let kty = key_jwk.get("kty").and_then(|v| v.as_str());
+    let crv = key_jwk.get("crv").and_then(|v| v.as_str());
+    let alg = key_jwk.get("alg").and_then(|v| v.as_str());
+    if kty != Some("EC") || crv != Some("P-256") || matches!(alg, Some(a) if a != "ES256") {
+        return Err(SdkError::ticket_invalid(
+            "The matching JWK is not a P-256 EC key for ES256 verification.",
+        )
+        .with_hint("Refresh online via Arcane desktop to update verification keys.")
+        .with_context("kid", kid)
+        .with_context("source", &source_label));
+    }
 
     let jwk: Jwk = serde_json::from_value(key_jwk).map_err(|e| {
         SdkError::ticket_invalid(format!("A JWKS entry is not a valid JWK: {e}"))
-            .with_context("path", path.display())
+            .with_context("source", &source_label)
     })?;
     DecodingKey::from_jwk(&jwk).map_err(|e| {
         SdkError::ticket_invalid(format!(
             "Could not build a verification key from the JWKS: {e}"
         ))
-        .with_context("path", path.display())
+        .with_context("source", &source_label)
     })
 }
 
-/// Verify `jwt` against the fingerprints this machine can present.
-///
-/// `local_devices` is a set, not a single value: an account that rotated its key
-/// can present the old fingerprint and the new one, and a ticket minted before
-/// the rotation names the old one. Widening the local set proves nothing on its
-/// own — `dev` is signed by the backend, so only a hash it actually minted can
-/// match.
 pub(crate) fn verify_ticket(
     jwt: &str,
     game_id: &str,
-    local_devices: &[String],
+    expected_account: &str,
+    local_devices: Result<Vec<String>, SdkError>,
+    allow_unreadable_mid: bool,
 ) -> Result<VerifiedTicket, SdkError> {
     let header = decode_header(jwt).map_err(|e| {
         SdkError::ticket_invalid(format!("The ticket is not a readable JWT: {e}"))
             .with_hint("Delete the cached ticket and refresh via Arcane desktop.")
     })?;
+    if header.alg != Algorithm::ES256 {
+        return Err(
+            SdkError::ticket_invalid("The ticket uses an unsupported signing algorithm.")
+                .with_hint("Delete the cached ticket and refresh via Arcane desktop."),
+        );
+    }
     let key = load_decoding_key(header.kid.as_deref())?;
 
     let mut validation = Validation::new(Algorithm::ES256);
@@ -155,7 +173,7 @@ pub(crate) fn verify_ticket(
 
     let data = decode::<OwnershipTicketClaims>(jwt, &key, &validation).map_err(|e| {
         let detail = e.to_string();
-        if detail.to_lowercase().contains("expired") {
+        if matches!(e.kind(), ErrorKind::ExpiredSignature) {
             SdkError::ticket_expired("The cached ownership ticket has expired.")
                 .with_hint("Reconnect online via Arcane desktop to mint a fresh ticket.")
                 .with_context("detail", detail)
@@ -188,6 +206,20 @@ pub(crate) fn verify_ticket(
         .with_context("expected", game_id)
         .with_context("ticket_gid", &claims.gid));
     }
+    if claims.sub != expected_account {
+        return Err(SdkError::ticket_invalid(
+            "The cached ticket was issued for a different account.",
+        )
+        .with_hint("Sign in to the owning account in Arcane desktop and refresh ownership.")
+        .with_context("expected_sub", expected_account)
+        .with_context("ticket_sub", &claims.sub));
+    }
+    check_machine_binding(
+        claims.mid.as_deref(),
+        live_machine_hash(),
+        allow_unreadable_mid,
+    )?;
+
     if !claims.own {
         return Err(
             SdkError::ticket_invalid("The ticket does not assert ownership.")
@@ -197,7 +229,20 @@ pub(crate) fn verify_ticket(
                 .with_context("game_id", game_id),
         );
     }
-    let ticket_devices = claims.dev.hashes();
+
+    if claims.drm == Some(false) {
+        let device_hash = local_devices
+            .ok()
+            .and_then(|list| list.into_iter().next())
+            .unwrap_or_default();
+        return Ok(VerifiedTicket {
+            claims,
+            device_hash,
+        });
+    }
+
+    let local_devices = local_devices?;
+    let ticket_devices = claims.dev.as_ref().map(DevClaim::hashes).unwrap_or(&[]);
     let Some(device_hash) = local_devices
         .iter()
         .find(|local| {
@@ -211,7 +256,7 @@ pub(crate) fn verify_ticket(
             "This ownership ticket was issued for a different machine.",
         )
         .with_hint("Refresh ownership on this machine via Arcane desktop while online.")
-        .with_context("this_device", short_hashes(local_devices))
+        .with_context("this_device", short_hashes(&local_devices))
         .with_context("ticket_device", short_hashes(ticket_devices)));
     };
 
@@ -219,6 +264,29 @@ pub(crate) fn verify_ticket(
         device_hash,
         claims,
     })
+}
+
+fn check_machine_binding(
+    mid: Option<&str>,
+    live: Option<String>,
+    allow_unreadable_mid: bool,
+) -> Result<(), SdkError> {
+    let expected = match mid.map(str::trim) {
+        Some(m) if !m.is_empty() => m,
+        _ => return Ok(()),
+    };
+    match live {
+        Some(live) if live.eq_ignore_ascii_case(expected) => Ok(()),
+        Some(_) => Err(SdkError::device_mismatch(
+            "This ownership ticket is bound to a different machine.",
+        )
+        .with_hint("Refresh ownership on this machine via Arcane desktop while online.")),
+        None if allow_unreadable_mid => Ok(()),
+        None => Err(SdkError::device_mismatch(
+            "This ownership ticket is bound to a machine id this machine cannot read.",
+        )
+        .with_hint("Refresh ownership on this machine via Arcane desktop while online.")),
+    }
 }
 
 fn check_clock_rollback(file: &CachedTicketFile) -> Result<(), SdkError> {
@@ -236,55 +304,73 @@ fn check_clock_rollback(file: &CachedTicketFile) -> Result<(), SdkError> {
     Ok(())
 }
 
-fn non_empty(value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
 /// Verify the cached ticket for `game_id` without touching the network.
-pub(crate) fn check_ownership_offline(game_id: &str) -> Result<OwnershipCheck, SdkError> {
+pub(crate) fn check_ownership_offline(
+    game_id: &str,
+    allow_unreadable_mid: bool,
+) -> Result<OwnershipCheck, SdkError> {
     let resolved = resolve_ticket(game_id)?;
     let file = &resolved.file;
     check_clock_rollback(file)?;
 
-    let user_id = non_empty(&file.user_id).unwrap_or_else(|| resolved.account.clone());
-
-    if !file.drm_enabled {
-        // Best-effort: a title that does not enforce DRM must not fail to start
-        // because this machine has no fingerprint file yet.
-        return Ok(OwnershipCheck {
-            device_hash: crate::device::primary_device_hash(&resolved.account).unwrap_or_default(),
-            status: OwnershipStatus::DrmDisabled,
-            user_id: Some(user_id),
-            ticket_expires_at: None,
-            trial: false,
-        });
-    }
-
     if file.ticket.trim().is_empty() {
         return Err(SdkError::ticket_missing(
-            "DRM is enabled for this title but the cached ticket is empty.",
+            "The cached ownership ticket is empty.",
         )
-        .with_hint("Open the Arcane desktop app while online so it can mint a ticket.")
+        .with_hint("Open the Arcane desktop app while online so it can mint a signed ticket.")
         .with_context("game_id", game_id)
         .with_context("path", resolved.path.display()));
     }
 
-    let local_devices = device_hashes(&resolved.account)?;
-
-    // The `device_hash` field of the ticket file is deliberately *not* enforced.
-    // It is unsigned, so it proves nothing the `dev` claim does not, and it can
-    // legitimately disagree: the desktop stores whichever fingerprint it holds
-    // first, which may be a session key, while the signed claim covers every
-    // fingerprint the account can present. Failing on it rejects valid tickets.
-    let verified = verify_ticket(&file.ticket, game_id, &local_devices)
+    let local_devices = device_hashes(&resolved.account);
+    let verified = verify_ticket(
+        &file.ticket,
+        game_id,
+        &resolved.account,
+        local_devices,
+        allow_unreadable_mid,
+    )
         .map_err(|e| e.with_context("path", resolved.path.display()))?;
 
+    let drm_disabled = verified.claims.drm == Some(false);
     Ok(OwnershipCheck {
-        status: OwnershipStatus::Owned,
-        trial: verified.claims.acc.as_deref() == Some("trial"),
-        user_id: Some(user_id),
+        status: if drm_disabled {
+            OwnershipStatus::DrmDisabled
+        } else {
+            OwnershipStatus::Owned
+        },
+        trial: !drm_disabled && verified.claims.acc.as_deref() == Some("trial"),
+        user_id: Some(verified.claims.sub),
         device_hash: verified.device_hash,
         ticket_expires_at: Some(verified.claims.exp),
     })
+}
+
+#[cfg(test)]
+mod machine_binding_tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_id_with_bound_ticket_is_a_mismatch_offline() {
+        let err = check_machine_binding(Some("abc"), None, false).unwrap_err();
+        assert_eq!(err.code(), "device_mismatch");
+    }
+
+    #[test]
+    fn unreadable_id_is_tolerated_right_after_an_online_refresh() {
+        assert!(check_machine_binding(Some("abc"), None, true).is_ok());
+    }
+
+    #[test]
+    fn matching_and_unbound_tickets_pass() {
+        assert!(check_machine_binding(Some("ABC"), Some("abc".into()), false).is_ok());
+        assert!(check_machine_binding(Some("  "), None, false).is_ok());
+        assert!(check_machine_binding(None, None, false).is_ok());
+    }
+
+    #[test]
+    fn a_different_machine_is_always_a_mismatch() {
+        let err = check_machine_binding(Some("abc"), Some("def".into()), true).unwrap_err();
+        assert_eq!(err.code(), "device_mismatch");
+    }
 }

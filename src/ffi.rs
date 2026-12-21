@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_longlong};
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use serde::Deserialize;
@@ -65,17 +66,24 @@ pub const ARCANE_NET_UNRELIABLE: c_int = 1;
 pub const ARCANE_NET_PEER_HOST: u16 = 0xFFFE;
 pub const ARCANE_NET_PEER_ALL: u16 = 0xFFFF;
 
+const MAX_FFI_SLICE_LEN: usize = 64 * 1024 * 1024;
+
 static CLIENT: RwLock<Option<ArcaneClient>> = RwLock::new(None);
-static LAST_ERROR: RwLock<Option<SdkError>> = RwLock::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    static LAST_ERROR: std::cell::RefCell<Option<SdkError>> = const { std::cell::RefCell::new(None) };
+}
 
 fn store_error(err: &SdkError) {
-    let mut slot = LAST_ERROR.write().unwrap_or_else(|e| e.into_inner());
-    *slot = Some(err.clone());
+    LAST_ERROR.with(|slot| {
+        *slot.borrow_mut() = Some(err.clone());
+    });
 }
 
 fn clear_error() {
-    let mut slot = LAST_ERROR.write().unwrap_or_else(|e| e.into_inner());
-    *slot = None;
+    LAST_ERROR.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
 }
 
 /// Copy `value` into `buf` as a NUL-terminated C string.
@@ -95,26 +103,33 @@ fn write_str(value: &str, buf: *mut c_char, len: usize) -> c_int {
         unsafe { *buf = 0 };
         return ARCANE_ERR_BUFFER_TOO_SMALL;
     }
+    let Ok(written) = c_int::try_from(bytes.len() - 1) else {
+        unsafe { *buf = 0 };
+        return ARCANE_ERR_UNAVAILABLE;
+    };
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, bytes.len());
     }
-    (bytes.len() - 1) as c_int
+    written
 }
 
-/// Write an error into the caller's buffer, truncating rather than failing —
-/// a partial diagnostic still beats none.
 fn write_err(err: &SdkError, buf: *mut c_char, len: usize) {
     store_error(err);
     if buf.is_null() || len == 0 {
         return;
     }
+    let max_content = len.saturating_sub(1);
     let rendered = err.to_string().replace('\0', "");
-    let c_value = CString::new(rendered).unwrap_or_default();
-    let bytes = c_value.as_bytes_with_nul();
-    let copy_len = bytes.len().min(len);
+    let mut end = rendered.len().min(max_content);
+    while end > 0 && !rendered.is_char_boundary(end) {
+        end -= 1;
+    }
+    let bytes = &rendered.as_bytes()[..end];
     unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, copy_len);
-        *buf.add(copy_len - 1) = 0;
+        if !bytes.is_empty() {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, bytes.len());
+        }
+        *buf.add(bytes.len()) = 0;
     }
 }
 
@@ -123,8 +138,13 @@ fn write_err(err: &SdkError, buf: *mut c_char, len: usize) {
 /// shares the session and the achievement cache, so updates still land on the
 /// singleton.
 fn client_snapshot() -> Option<ArcaneClient> {
+    client_snapshot_with_generation().map(|(client, _)| client)
+}
+
+fn client_snapshot_with_generation() -> Option<(ArcaneClient, u64)> {
     let guard = CLIENT.read().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().cloned()
+    let generation = GENERATION.load(Ordering::SeqCst);
+    guard.as_ref().cloned().map(|client| (client, generation))
 }
 
 /// Read a client field, or return the appropriate negative code.
@@ -200,7 +220,12 @@ fn guard_action(err_buf: *mut c_char, err_len: usize, body: impl FnOnce() -> c_i
 pub unsafe extern "C" fn arcane_sdk_init(err_buf: *mut c_char, err_len: usize) -> c_int {
     guard_action(err_buf, err_len, || match ArcaneClient::init() {
         Ok(client) => {
-            *CLIENT.write().unwrap_or_else(|e| e.into_inner()) = Some(client);
+            let old = {
+                let mut guard = CLIENT.write().unwrap_or_else(|e| e.into_inner());
+                GENERATION.fetch_add(1, Ordering::SeqCst);
+                guard.replace(client)
+            };
+            drop(old);
             clear_error();
             ARCANE_OK
         }
@@ -222,8 +247,7 @@ pub unsafe extern "C" fn arcane_sdk_init(err_buf: *mut c_char, err_len: usize) -
 #[no_mangle]
 pub unsafe extern "C" fn arcane_sdk_refresh(err_buf: *mut c_char, err_len: usize) -> c_int {
     guard_action(err_buf, err_len, || {
-        let mut guard = CLIENT.write().unwrap_or_else(|e| e.into_inner());
-        let Some(client) = guard.as_mut() else {
+        let Some((mut client, generation)) = client_snapshot_with_generation() else {
             let err = SdkError::not_initialized("The Arcane SDK client is not initialised.")
                 .with_hint(
                     "Call arcane_sdk_init once at launch before calling arcane_sdk_refresh.",
@@ -233,6 +257,15 @@ pub unsafe extern "C" fn arcane_sdk_refresh(err_buf: *mut c_char, err_len: usize
         };
         match client.refresh() {
             Ok(_) => {
+                let old = {
+                    let mut guard = CLIENT.write().unwrap_or_else(|e| e.into_inner());
+                    if guard.is_some() && GENERATION.load(Ordering::SeqCst) == generation {
+                        guard.replace(client)
+                    } else {
+                        None
+                    }
+                };
+                drop(old);
                 clear_error();
                 ARCANE_OK
             }
@@ -252,7 +285,11 @@ pub unsafe extern "C" fn arcane_sdk_refresh(err_buf: *mut c_char, err_len: usize
 #[no_mangle]
 pub extern "C" fn arcane_sdk_shutdown() {
     guard((), || {
-        let client = { CLIENT.write().unwrap_or_else(|e| e.into_inner()).take() };
+        let client = {
+            let mut guard = CLIENT.write().unwrap_or_else(|e| e.into_inner());
+            GENERATION.fetch_add(1, Ordering::SeqCst);
+            guard.take()
+        };
         if let Some(client) = client {
             client.shutdown();
         }
@@ -1236,6 +1273,7 @@ pub unsafe extern "C" fn arcane_sdk_net_send(
         let bytes: &[u8] = match (data.is_null(), data_len) {
             (_, 0) => &[],
             (true, _) => return ARCANE_ERR_ARGUMENT,
+            (false, len) if len > MAX_FFI_SLICE_LEN => return ARCANE_ERR_ARGUMENT,
             (false, len) => std::slice::from_raw_parts(data, len),
         };
         let peer = match peer {
@@ -1281,7 +1319,7 @@ pub unsafe extern "C" fn arcane_sdk_net_receive(
     len: usize,
 ) -> c_int {
     guard(ARCANE_ERR_UNAVAILABLE, || {
-        if buf.is_null() && len != 0 {
+        if (buf.is_null() && len != 0) || len > MAX_FFI_SLICE_LEN {
             return ARCANE_ERR_BAD_BUFFER;
         }
         let client = match lobby_client("arcane_sdk_net_receive") {
@@ -1300,6 +1338,9 @@ pub unsafe extern "C" fn arcane_sdk_net_receive(
             ReceiveInto::Empty => ARCANE_ERR_UNAVAILABLE,
             ReceiveInto::TooSmall => ARCANE_ERR_BUFFER_TOO_SMALL,
             ReceiveInto::Received { peer, channel, len } => {
+                let Ok(len_out) = c_int::try_from(len) else {
+                    return ARCANE_ERR_UNAVAILABLE;
+                };
                 if !peer_out.is_null() {
                     *peer_out = peer;
                 }
@@ -1309,7 +1350,7 @@ pub unsafe extern "C" fn arcane_sdk_net_receive(
                         Channel::Unreliable => ARCANE_NET_UNRELIABLE,
                     };
                 }
-                len as c_int
+                len_out
             }
         }
     })
@@ -1339,10 +1380,10 @@ pub unsafe extern "C" fn arcane_sdk_net_events_json(buf: *mut c_char, len: usize
                 return ARCANE_ERR_NOT_INITIALIZED;
             }
         };
-        let (rendered, count) = client.net().events_json();
+        let (rendered, through) = client.net().events_json();
         let written = write_str(&rendered, buf, len);
-        if written >= 0 {
-            client.net().discard_events(count);
+        if let (true, Some(through)) = (written >= 0, through) {
+            client.net().discard_events(through);
         }
         written
     })
@@ -1532,11 +1573,10 @@ pub unsafe extern "C" fn arcane_sdk_device_hash(buf: *mut c_char, len: usize) ->
 #[no_mangle]
 pub unsafe extern "C" fn arcane_sdk_last_error_json(buf: *mut c_char, len: usize) -> c_int {
     guard(ARCANE_ERR_UNAVAILABLE, || {
-        let guard = LAST_ERROR.read().unwrap_or_else(|e| e.into_inner());
-        match guard.as_ref() {
+        LAST_ERROR.with(|slot| match slot.borrow().as_ref() {
             Some(err) => write_str(&err.to_json(), buf, len),
             None => ARCANE_ERR_UNAVAILABLE,
-        }
+        })
     })
 }
 
@@ -1616,10 +1656,13 @@ pub unsafe extern "C" fn arcane_sdk_saves_read(
                 if data.len() > len || (buf.is_null() && !data.is_empty()) {
                     return ARCANE_ERR_BUFFER_TOO_SMALL;
                 }
+                let Ok(len_out) = c_int::try_from(data.len()) else {
+                    return ARCANE_ERR_UNAVAILABLE;
+                };
                 if !data.is_empty() {
                     std::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len());
                 }
-                data.len() as c_int
+                len_out
             }
             Ok(None) => {
                 clear_error();
@@ -1655,8 +1698,8 @@ pub unsafe extern "C" fn arcane_sdk_saves_write(
     err_buf: *mut c_char,
     err_len: usize,
 ) -> c_int {
-    guard(ARCANE_ERR_SDK, || {
-        if slot.is_null() || (data.is_null() && data_len > 0) {
+    guard_action(err_buf, err_len, || {
+        if slot.is_null() || (data.is_null() && data_len > 0) || data_len > MAX_FFI_SLICE_LEN {
             return ARCANE_ERR_ARGUMENT;
         }
         let Ok(slot_str) = CStr::from_ptr(slot).to_str() else {
@@ -1701,7 +1744,7 @@ pub unsafe extern "C" fn arcane_sdk_saves_delete(
     err_buf: *mut c_char,
     err_len: usize,
 ) -> c_int {
-    guard(ARCANE_ERR_SDK, || {
+    guard_action(err_buf, err_len, || {
         if slot.is_null() {
             return ARCANE_ERR_ARGUMENT;
         }
@@ -1769,7 +1812,7 @@ pub unsafe extern "C" fn arcane_sdk_saves_status_json(buf: *mut c_char, len: usi
 /// `err_buf` must be null or point to at least `err_len` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn arcane_sdk_saves_flush(err_buf: *mut c_char, err_len: usize) -> c_int {
-    guard(ARCANE_ERR_SDK, || {
+    guard_action(err_buf, err_len, || {
         let Some(client) = client_snapshot() else {
             let err = SdkError::not_initialized("Arcane SDK is not initialised.");
             write_err(&err, err_buf, err_len);

@@ -47,6 +47,10 @@ namespace ArcanePowered.Native
             {
                 return null;
             }
+            if (value.IndexOf('\0') >= 0)
+            {
+                throw new ArgumentException("String argument must not contain embedded NUL characters.", nameof(value));
+            }
 
             int count = Utf8.GetByteCount(value);
             var bytes = new byte[count + 1];
@@ -65,7 +69,7 @@ namespace ArcanePowered.Native
         /// so retrying with twice the room loses nothing.
         /// </remarks>
         /// <returns>The bytes written, or the negative code the getter returned.</returns>
-        internal static int Read(Getter getter, int initialSize, out string value)
+        internal static int Read(Getter getter, int initialSize, out string value, bool retryOnTooSmall = true)
         {
             value = null;
             int size = Math.Max(initialSize, 8);
@@ -81,7 +85,7 @@ namespace ArcanePowered.Native
                     return written;
                 }
 
-                if (written != ArcaneNative.ErrBufferTooSmall || size >= MaxBufferSize)
+                if (!retryOnTooSmall || written != ArcaneNative.ErrBufferTooSmall || size >= MaxBufferSize)
                 {
                     return written;
                 }

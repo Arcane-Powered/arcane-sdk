@@ -8,10 +8,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use arcane_sdk::{ArcaneClient, OwnershipStatus};
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 const GAME_ID: &str = "7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34";
+const KID: &str = "test-signing-key";
+/// A throwaway P-256 key pair, fixed so the fixture is deterministic. It signs
+/// nothing outside this test.
+const PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgSLMeeFfBzO3gTkgm
+MRRokxGE4otJKfAV1KkC/+VN0UChRANCAATBUnxtU5F3q1nKibTMC7FzNXJ/vi2n
+k/rKqhYBgk+LxyHx9OlwZnXGNs+Ew+eGZUatvFi0TdCSkcb6an0Z5ZPD
+-----END PRIVATE KEY-----";
+const PUBLIC_X: &str = "wVJ8bVORd6tZyom0zAuxczVyf74tp5P6yqoWAYJPi8c";
+const PUBLIC_Y: &str = "IfH06XBmdcY2z4TD54ZlRq28WLRN0JKRxvpqfRnlk8M";
 /// A 32-byte account-key SPKI fingerprint, hex — what the desktop publishes.
 const ACCOUNT_KEY_FPR: &str = "8f14e45fea8f4b4a9c0a1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6";
 /// The fingerprint of a key this account has since rotated away from.
@@ -38,11 +50,22 @@ impl Fixture {
         std::env::set_var("ARCANE_GAME_ID", GAME_ID);
         std::env::remove_var("ARCANE_USER_ID");
 
-        Self {
+        let fixture = Self {
             _dir: dir,
             root,
             _guard: guard,
-        }
+        };
+        write_file(
+            &fixture.root.join("jwks.json"),
+            &json!({
+                "keys": [{
+                    "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig",
+                    "kid": KID, "x": PUBLIC_X, "y": PUBLIC_Y,
+                }]
+            })
+            .to_string(),
+        );
+        fixture
     }
 
     /// The hash the SDK must derive from `ACCOUNT_KEY_FPR` — computed here the
@@ -94,20 +117,27 @@ impl Fixture {
             .device_hash
             .clone()
             .unwrap_or_else(|| self.device_hash());
-        let body = format!(
-            r#"{{
-                "ticket": "{jwt}",
-                "cached_at": "2026-01-01T00:00:00Z",
-                "expires_at": "2027-01-01T00:00:00Z",
-                "game_id": "{game_id}",
-                "user_id": "{user_id}",
-                "device_hash": "{device_hash}",
-                "drm_enabled": {drm_enabled}
-            }}"#,
-            jwt = ticket.jwt,
-            game_id = ticket.game_id,
-            drm_enabled = ticket.drm_enabled,
-        );
+        let jwt = match &ticket.jwt {
+            Some(raw) => raw.clone(),
+            None => sign_jwt(
+                user_id,
+                GAME_ID,
+                ticket.drm_enabled,
+                ticket.dev.clone(),
+                ticket.mid.as_deref(),
+                ticket.kid.as_deref(),
+            ),
+        };
+        let body = json!({
+            "ticket": jwt,
+            "cached_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2027-01-01T00:00:00Z",
+            "game_id": ticket.game_id,
+            "user_id": user_id,
+            "device_hash": device_hash,
+            "drm_enabled": ticket.drm_enabled,
+        })
+        .to_string();
         write_file(
             &self
                 .root
@@ -129,22 +159,65 @@ impl Drop for Fixture {
 }
 
 struct Ticket {
-    jwt: String,
+    jwt: Option<String>,
     game_id: String,
     drm_enabled: bool,
     device_hash: Option<String>,
+    dev: Option<serde_json::Value>,
+    mid: Option<String>,
+    kid: Option<String>,
 }
 
 impl Default for Ticket {
-    /// A DRM-off ticket: a complete success path that needs no signed JWT.
+    /// A signed DRM-off ticket by default.
     fn default() -> Self {
         Self {
-            jwt: String::new(),
+            jwt: None,
             game_id: "game-canonical-id".into(),
             drm_enabled: false,
             device_hash: None,
+            dev: None,
+            mid: None,
+            kid: Some(KID.into()),
         }
     }
+}
+
+fn sign_jwt(
+    sub: &str,
+    gid: &str,
+    drm_enabled: bool,
+    dev: Option<serde_json::Value>,
+    mid: Option<&str>,
+    kid: Option<&str>,
+) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs() as i64;
+    let mut claims = json!({
+        "sub": sub,
+        "gid": gid,
+        "own": true,
+        "drm": drm_enabled,
+        "iat": now - 60,
+        "nbf": now - 60,
+        "exp": now + 3600,
+        "jti": "ticket-test",
+        "ver": 1,
+        "iss": "arcane-drm",
+        "aud": "arcane-game-sdk",
+    });
+    if let Some(dev) = dev {
+        claims["dev"] = dev;
+    }
+    if let Some(mid) = mid {
+        claims["mid"] = json!(mid);
+    }
+    let mut header = Header::new(Algorithm::ES256);
+    header.kid = kid.map(str::to_string);
+    let key = EncodingKey::from_ec_pem(PRIVATE_KEY_PEM.as_bytes()).expect("signing key");
+    jsonwebtoken::encode(&header, &claims, &key).expect("sign ticket")
 }
 
 fn hash_fpr(fpr_hex: &str) -> String {
@@ -249,7 +322,7 @@ fn the_unsigned_cached_device_hash_is_not_what_decides() {
     fixture.write_ticket(
         "user-a",
         &Ticket {
-            jwt: "not.a.real.jwt".into(),
+            jwt: Some("not.a.real.jwt".into()),
             drm_enabled: true,
             device_hash: Some("00112233445566778899aabbccddeeff".into()),
             ..Ticket::default()
@@ -271,7 +344,7 @@ fn an_empty_ticket_with_drm_on_is_reported_as_missing() {
     fixture.write_ticket(
         "user-a",
         &Ticket {
-            jwt: "   ".into(),
+            jwt: Some("   ".into()),
             drm_enabled: true,
             ..Ticket::default()
         },
@@ -284,19 +357,15 @@ fn an_empty_ticket_with_drm_on_is_reported_as_missing() {
 }
 
 #[test]
-fn the_drm_flag_short_circuits_before_any_ticket_lookup() {
+fn an_unsigned_flag_file_cannot_bypass_ticket_verification() {
     let fixture = Fixture::new();
     fixture.write_flag(false);
     fixture.write_session(Some("user-a"));
     // No tickets on disk at all.
 
-    let client = ArcaneClient::init().expect("init");
+    let err = ArcaneClient::init().expect_err("unsigned flag must not bypass verification");
 
-    assert_eq!(client.ownership(), OwnershipStatus::DrmDisabled);
-    assert!(!client.is_owned());
-    assert_eq!(client.user_id(), Some("user-a"));
-    assert_eq!(client.game_id(), GAME_ID);
-    assert_eq!(client.ticket_expires_at(), None);
+    assert_eq!(err.code(), "ticket_missing");
 }
 
 #[test]
@@ -389,19 +458,6 @@ fn the_launch_user_id_never_falls_back_to_another_accounts_ticket() {
 }
 
 #[test]
-fn the_launch_user_id_names_the_account_when_drm_is_disabled() {
-    let fixture = Fixture::new();
-    fixture.write_flag(false);
-    fixture.write_session(Some("user-a"));
-    fixture.launch_as("user-b");
-
-    let client = ArcaneClient::init().expect("init");
-
-    assert_eq!(client.ownership(), OwnershipStatus::DrmDisabled);
-    assert_eq!(client.user_id(), Some("user-b"));
-}
-
-#[test]
 fn a_malformed_launch_user_id_is_ignored_rather_than_reported() {
     for bad in ["../user-b", "user b", "", &"b".repeat(257)] {
         let fixture = Fixture::new();
@@ -443,8 +499,8 @@ fn a_missing_fingerprint_file_names_the_account_and_the_path() {
     fixture.write_ticket(
         "user-a",
         &Ticket {
-            jwt: "not.a.real.jwt".into(),
             drm_enabled: true,
+            dev: Some(json!([hash_fpr(ACCOUNT_KEY_FPR)])),
             ..Ticket::default()
         },
     );
@@ -469,6 +525,8 @@ fn a_ticket_bound_to_a_rotated_key_still_resolves() {
     fixture.write_ticket(
         "user-a",
         &Ticket {
+            drm_enabled: true,
+            dev: Some(json!([hash_fpr(ROTATED_KEY_FPR)])),
             device_hash: Some(hash_fpr(ROTATED_KEY_FPR)),
             ..Ticket::default()
         },
@@ -476,11 +534,9 @@ fn a_ticket_bound_to_a_rotated_key_still_resolves() {
     fixture.write_device("user-a", &[ACCOUNT_KEY_FPR, ROTATED_KEY_FPR]);
     fixture.write_flag(true);
 
-    // DRM is off in this ticket, so the JWT is not exercised — what is under test
-    // is that the cached `device_hash` is matched against the whole set.
     let client = ArcaneClient::init().expect("init");
 
-    assert_eq!(client.ownership(), OwnershipStatus::DrmDisabled);
+    assert_eq!(client.ownership(), OwnershipStatus::Owned);
 }
 
 /// A fingerprint file listing only kinds this SDK cannot rehash must fail
@@ -492,8 +548,8 @@ fn an_unrecognised_fingerprint_kind_is_not_treated_as_a_match() {
     fixture.write_ticket(
         "user-a",
         &Ticket {
-            jwt: "not.a.real.jwt".into(),
             drm_enabled: true,
+            dev: Some(json!([hash_fpr(ACCOUNT_KEY_FPR)])),
             ..Ticket::default()
         },
     );
@@ -506,4 +562,84 @@ fn an_unrecognised_fingerprint_kind_is_not_treated_as_a_match() {
 
     assert_eq!(err.code(), "device_mismatch");
     assert_eq!(context_of(&err, "entries").as_deref(), Some("1"));
+}
+
+#[test]
+fn an_empty_ticket_with_drm_disabled_is_reported_as_missing() {
+    let fixture = Fixture::new();
+    fixture.write_session(Some("user-a"));
+    fixture.write_ticket(
+        "user-a",
+        &Ticket {
+            jwt: Some(String::new()),
+            drm_enabled: false,
+            ..Ticket::default()
+        },
+    );
+
+    let err = ArcaneClient::init().expect_err("unsigned drm_enabled=false must not pass");
+    assert_eq!(err.code(), "ticket_missing");
+}
+
+#[test]
+fn a_ticket_whose_sub_differs_from_the_expected_account_is_rejected() {
+    let fixture = Fixture::new();
+    fixture.write_session(Some("user-b"));
+    fixture.write_ticket(
+        "user-b",
+        &Ticket {
+            jwt: Some(sign_jwt("user-a", GAME_ID, false, None, None, Some(KID))),
+            drm_enabled: false,
+            ..Ticket::default()
+        },
+    );
+
+    let err = ArcaneClient::init().expect_err("mismatched sub must fail");
+    assert_eq!(err.code(), "ticket_invalid");
+}
+
+#[test]
+fn a_ticket_bound_to_another_machine_id_is_a_device_mismatch() {
+    let fixture = Fixture::new();
+    fixture.write_session(Some("user-a"));
+    fixture.write_ticket(
+        "user-a",
+        &Ticket {
+            mid: Some("00000000000000000000000000000000".into()),
+            ..Ticket::default()
+        },
+    );
+
+    let err = ArcaneClient::init().expect_err("mismatched mid must fail");
+    assert_eq!(err.code(), "device_mismatch");
+}
+
+#[test]
+fn a_ticket_without_a_kid_header_is_rejected() {
+    let fixture = Fixture::new();
+    fixture.write_session(Some("user-a"));
+    fixture.write_ticket(
+        "user-a",
+        &Ticket {
+            kid: None,
+            ..Ticket::default()
+        },
+    );
+
+    let err = ArcaneClient::init().expect_err("missing kid header must fail");
+    assert_eq!(err.code(), "ticket_invalid");
+}
+
+#[test]
+fn a_signed_drm_off_ticket_resolves_as_drm_disabled_with_signed_sub() {
+    let fixture = Fixture::new();
+    fixture.write_session(Some("user-a"));
+    fixture.write_ticket("user-a", &Ticket::default());
+
+    let client = ArcaneClient::init().expect("signed drm=false ticket must succeed");
+    assert_eq!(client.ownership(), OwnershipStatus::DrmDisabled);
+    assert!(!client.is_owned());
+    assert_eq!(client.user_id(), Some("user-a"));
+    assert_eq!(client.game_id(), GAME_ID);
+    assert!(client.ticket_expires_at().is_some());
 }

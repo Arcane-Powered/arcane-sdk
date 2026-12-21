@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #include "ArcaneSubsystem.h"
+#include <atomic>
 #include "ArcanePoweredModule.h"
 
 #include "Dom/JsonObject.h"
@@ -12,8 +13,22 @@ namespace
 	constexpr int32 ArcaneOk = 0;
 	constexpr int32 ArcaneErrBufferTooSmall = -3;
 	constexpr int32 ArcaneErrNotFound = -5;
+	constexpr size_t MaxSaveSlotBytes = 32 * 1024 * 1024;
+	constexpr int32 LobbySingleShotBufferSize = 512 * 1024;
+	constexpr int32 LobbyGetInitialBufferSize = 16384;
+	constexpr int32 MaxDynamicBufferSize = 4 * 1024 * 1024;
 
-	bool ReadNativeJsonString(FArcanePoweredModule::FnGetStr Fn, FString& OutJson, FArcaneError& OutError)
+	FString Utf8BytesToFString(const ANSICHAR* Data, int32 Len)
+	{
+		if (Data == nullptr || Len <= 0)
+		{
+			return FString();
+		}
+		FUTF8ToTCHAR Conv(Data, Len);
+		return FString(Conv.Length(), Conv.Get());
+	}
+
+	bool ReadNativeJsonStringLocked(FArcanePoweredModule::FnGetStr Fn, FString& OutJson, FArcaneError& OutError)
 	{
 		if (Fn == nullptr)
 		{
@@ -26,15 +41,15 @@ namespace
 		TArray<ANSICHAR> Buffer;
 		Buffer.SetNumZeroed(4096);
 		int32 Rc = Fn(Buffer.GetData(), static_cast<size_t>(Buffer.Num()));
-		while (Rc == ArcaneErrBufferTooSmall && Buffer.Num() < 4 * 1024 * 1024)
+		while (Rc == ArcaneErrBufferTooSmall && Buffer.Num() < MaxDynamicBufferSize)
 		{
-			Buffer.SetNumZeroed(Buffer.Num() * 2);
+			Buffer.SetNumZeroed(FMath::Min(Buffer.Num() * 2, MaxDynamicBufferSize));
 			Rc = Fn(Buffer.GetData(), static_cast<size_t>(Buffer.Num()));
 		}
 
 		if (Rc >= 0)
 		{
-			OutJson = UTF8_TO_TCHAR(Buffer.GetData());
+			OutJson = Utf8BytesToFString(Buffer.GetData(), FMath::Min(Rc, Buffer.Num()));
 			OutError = FArcaneError::Ok();
 			return true;
 		}
@@ -46,6 +61,151 @@ namespace
 	{
 		TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Raw);
 		return FJsonSerializer::Deserialize(Reader, OutObj) && OutObj.IsValid();
+	}
+
+	FArcaneError ReadLastNativeErrorLocked(const FArcanePoweredModule& Mod)
+	{
+		FString RawJson;
+		FArcaneError Dummy;
+		if (!ReadNativeJsonStringLocked(Mod.ArcaneLastErrorJson, RawJson, Dummy))
+		{
+			return FArcaneError::Ok();
+		}
+
+		TSharedPtr<FJsonObject> Obj;
+		if (!ParseJsonObject(RawJson, Obj))
+		{
+			FArcaneError Err;
+			Err.Code = EArcaneErrorCode::Unknown;
+			Err.CodeName = TEXT("unknown");
+			Err.Message = RawJson;
+			return Err;
+		}
+
+		FArcaneError Err;
+		Obj->TryGetStringField(TEXT("code"), Err.CodeName);
+		Err.Code = FArcaneError::ParseCode(Err.CodeName);
+		Obj->TryGetStringField(TEXT("message"), Err.Message);
+		Obj->TryGetStringField(TEXT("hint"), Err.Hint);
+		Obj->TryGetBoolField(TEXT("retryable"), Err.bRetryable);
+		return Err;
+	}
+
+	FArcaneError MakeInvalidArgumentError(const FString& Message)
+	{
+		FArcaneError Err;
+		Err.Code = EArcaneErrorCode::InvalidArgument;
+		Err.CodeName = TEXT("invalid_argument");
+		Err.Message = Message;
+		return Err;
+	}
+
+	bool ReadSaveBytesInternal(const FString& Slot, TArray<uint8>& OutData, bool& bOutFound, FArcaneError& OutError)
+	{
+		OutData.Reset();
+		bOutFound = false;
+		if (!FArcanePoweredModule::IsAvailable())
+		{
+			OutError.Code = EArcaneErrorCode::PluginMissing;
+			OutError.CodeName = TEXT("plugin_missing");
+			OutError.Message = TEXT("Arcane SDK native library is not loaded.");
+			return false;
+		}
+
+		bool bOk = false;
+		const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+		{
+			FTCHARToUTF8 SlotUtf8(*Slot);
+			TArray<uint8> Buffer;
+			Buffer.SetNumUninitialized(64 * 1024);
+			size_t Required = 0;
+
+			int32 Rc = Mod.ArcaneSavesRead(SlotUtf8.Get(), Buffer.GetData(), static_cast<size_t>(Buffer.Num()), &Required);
+			if (Rc == ArcaneErrBufferTooSmall)
+			{
+				if (Required == 0 || Required > MaxSaveSlotBytes)
+				{
+					OutError.Code = EArcaneErrorCode::SlotTooLarge;
+					OutError.CodeName = TEXT("slot_too_large");
+					OutError.Message = FString::Printf(TEXT("Save slot '%s' reported an invalid size (%llu bytes)."), *Slot, static_cast<unsigned long long>(Required));
+					return;
+				}
+				Buffer.SetNumUninitialized(static_cast<int32>(Required));
+				Rc = Mod.ArcaneSavesRead(SlotUtf8.Get(), Buffer.GetData(), static_cast<size_t>(Buffer.Num()), &Required);
+			}
+
+			if (Rc >= 0 && Rc <= Buffer.Num())
+			{
+				Buffer.SetNum(Rc, false);
+				OutData = MoveTemp(Buffer);
+				bOutFound = true;
+				OutError = FArcaneError::Ok();
+				bOk = true;
+				return;
+			}
+
+			if (Rc == ArcaneErrNotFound)
+			{
+				bOutFound = false;
+				OutError = FArcaneError::Ok();
+				bOk = true;
+				return;
+			}
+
+			OutError = ReadLastNativeErrorLocked(Mod);
+			if (!OutError.IsError())
+			{
+				OutError.Code = EArcaneErrorCode::Unknown;
+				OutError.CodeName = TEXT("unknown");
+				OutError.Message = FString::Printf(TEXT("Reading save slot '%s' failed (code %d)."), *Slot, Rc);
+			}
+		});
+		if (!bRan)
+		{
+			OutError.Code = EArcaneErrorCode::PluginMissing;
+			OutError.CodeName = TEXT("plugin_missing");
+			OutError.Message = TEXT("Arcane SDK native library is not loaded.");
+			return false;
+		}
+		return bOk;
+	}
+
+	bool WriteSaveBytesInternal(const FString& Slot, const TArray<uint8>& Data, FArcaneError& OutError)
+	{
+		if (!FArcanePoweredModule::IsAvailable())
+		{
+			OutError.Code = EArcaneErrorCode::PluginMissing;
+			OutError.CodeName = TEXT("plugin_missing");
+			OutError.Message = TEXT("Arcane SDK native library is not loaded.");
+			return false;
+		}
+
+		bool bOk = false;
+		const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+		{
+			ANSICHAR ErrBuf[1024] = {0};
+			const int32 Rc = Mod.ArcaneSavesWrite(
+				TCHAR_TO_UTF8(*Slot),
+				Data.Num() > 0 ? Data.GetData() : nullptr,
+				static_cast<size_t>(Data.Num()),
+				ErrBuf,
+				sizeof(ErrBuf));
+			if (Rc == ArcaneOk)
+			{
+				OutError = FArcaneError::Ok();
+				bOk = true;
+				return;
+			}
+			OutError = ReadLastNativeErrorLocked(Mod);
+		});
+		if (!bRan)
+		{
+			OutError.Code = EArcaneErrorCode::PluginMissing;
+			OutError.CodeName = TEXT("plugin_missing");
+			OutError.Message = TEXT("Arcane SDK native library is not loaded.");
+			return false;
+		}
+		return bOk;
 	}
 }
 
@@ -127,11 +287,13 @@ void UArcaneSubsystem::Deinitialize()
 
 	if (FArcanePoweredModule::IsAvailable())
 	{
-		FArcanePoweredModule& Mod = FArcanePoweredModule::Get();
-		if (Mod.IsNativeLibraryLoaded() && Mod.ArcaneIsInitialized() == 1)
+		FArcanePoweredModule::Get().WithNativeReadLock([](const FArcanePoweredModule& Mod)
 		{
-			Mod.ArcaneShutdown();
-		}
+			if (Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1 && Mod.ArcaneShutdown != nullptr)
+			{
+				Mod.ArcaneShutdown();
+			}
+		});
 	}
 
 	Super::Deinitialize();
@@ -139,13 +301,25 @@ void UArcaneSubsystem::Deinitialize()
 
 bool UArcaneSubsystem::HandleTick(float DeltaTime)
 {
-	if (!IsInitialized())
+	if (!FArcanePoweredModule::IsAvailable())
 	{
 		return true;
 	}
 
-	FArcanePoweredModule& Mod = FArcanePoweredModule::Get();
-	Mod.ArcaneFrame();
+	bool bReady = false;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		if (Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1)
+		{
+			Mod.ArcaneFrame();
+			bReady = true;
+		}
+	});
+	if (!bReady)
+	{
+		return true;
+	}
+
 	PumpLobbyEvents();
 	PumpNetMessages();
 	return true;
@@ -163,53 +337,46 @@ FArcaneError UArcaneSubsystem::MakePluginMissingError()
 
 FArcaneError UArcaneSubsystem::ReadLastNativeError()
 {
-	if (!FArcanePoweredModule::IsAvailable() || !FArcanePoweredModule::Get().IsNativeLibraryLoaded())
+	if (!FArcanePoweredModule::IsAvailable())
 	{
 		return MakePluginMissingError();
 	}
 
-	FString RawJson;
-	FArcaneError Dummy;
-	if (!ReadNativeJsonString(FArcanePoweredModule::Get().ArcaneLastErrorJson, RawJson, Dummy))
-	{
-		return FArcaneError::Ok();
-	}
-
-	TSharedPtr<FJsonObject> Obj;
-	if (!ParseJsonObject(RawJson, Obj))
-	{
-		FArcaneError Err;
-		Err.Code = EArcaneErrorCode::Unknown;
-		Err.CodeName = TEXT("unknown");
-		Err.Message = RawJson;
-		return Err;
-	}
-
 	FArcaneError Err;
-	Obj->TryGetStringField(TEXT("code"), Err.CodeName);
-	Err.Code = FArcaneError::ParseCode(Err.CodeName);
-	Obj->TryGetStringField(TEXT("message"), Err.Message);
-	Obj->TryGetStringField(TEXT("hint"), Err.Hint);
-	Obj->TryGetBoolField(TEXT("retryable"), Err.bRetryable);
-	return Err;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		Err = ReadLastNativeErrorLocked(Mod);
+	});
+	return bRan ? Err : MakePluginMissingError();
 }
 
 bool UArcaneSubsystem::TryInitialize(FArcaneError& OutError)
 {
-	if (!IsNativeLoaded())
+	if (!FArcanePoweredModule::IsAvailable())
 	{
 		OutError = MakePluginMissingError();
 		return false;
 	}
-	ANSICHAR ErrBuf[1024] = {0};
-	const int32 Rc = FArcanePoweredModule::Get().ArcaneInit(ErrBuf, sizeof(ErrBuf));
-	if (Rc == ArcaneOk)
+
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = FArcaneError::Ok();
-		return true;
+		ANSICHAR ErrBuf[1024] = {0};
+		const int32 Rc = Mod.ArcaneInit(ErrBuf, sizeof(ErrBuf));
+		if (Rc == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan)
+	{
+		OutError = MakePluginMissingError();
+		return false;
 	}
-	OutError = ReadLastNativeError();
-	return false;
+	return bOk;
 }
 
 bool UArcaneSubsystem::IsNativeLoaded() const
@@ -219,7 +386,16 @@ bool UArcaneSubsystem::IsNativeLoaded() const
 
 bool UArcaneSubsystem::IsInitialized() const
 {
-	return IsNativeLoaded() && FArcanePoweredModule::Get().ArcaneIsInitialized() == 1;
+	if (!FArcanePoweredModule::IsAvailable())
+	{
+		return false;
+	}
+	bool bInit = false;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		bInit = Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1;
+	});
+	return bInit;
 }
 
 bool UArcaneSubsystem::IsOwned() const
@@ -229,11 +405,18 @@ bool UArcaneSubsystem::IsOwned() const
 
 EArcaneOwnershipStatus UArcaneSubsystem::GetOwnershipStatus() const
 {
-	if (!IsInitialized())
+	if (!FArcanePoweredModule::IsAvailable())
 	{
 		return EArcaneOwnershipStatus::Unknown;
 	}
-	const int32 Rc = FArcanePoweredModule::Get().ArcaneOwnership();
+	int32 Rc = -1;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		if (Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1)
+		{
+			Rc = Mod.ArcaneOwnership();
+		}
+	});
 	if (Rc == 0) return EArcaneOwnershipStatus::Owned;
 	if (Rc == 1) return EArcaneOwnershipStatus::DrmDisabled;
 	return EArcaneOwnershipStatus::Unknown;
@@ -241,16 +424,40 @@ EArcaneOwnershipStatus UArcaneSubsystem::GetOwnershipStatus() const
 
 FString UArcaneSubsystem::GetUserId() const
 {
-	if (!IsInitialized()) return FString();
-	ANSICHAR Buf[256] = {0};
-	return FArcanePoweredModule::Get().ArcaneUserId(Buf, sizeof(Buf)) >= 0 ? UTF8_TO_TCHAR(Buf) : FString();
+	if (!FArcanePoweredModule::IsAvailable()) return FString();
+	FString Result;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		if (Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1)
+		{
+			ANSICHAR Buf[257] = {0};
+			const int32 Len = Mod.ArcaneUserId(Buf, sizeof(Buf));
+			if (Len >= 0)
+			{
+				Result = Utf8BytesToFString(Buf, FMath::Min(Len, static_cast<int32>(sizeof(Buf))));
+			}
+		}
+	});
+	return Result;
 }
 
 FString UArcaneSubsystem::GetGameId() const
 {
-	if (!IsInitialized()) return FString();
-	ANSICHAR Buf[256] = {0};
-	return FArcanePoweredModule::Get().ArcaneGameId(Buf, sizeof(Buf)) >= 0 ? UTF8_TO_TCHAR(Buf) : FString();
+	if (!FArcanePoweredModule::IsAvailable()) return FString();
+	FString Result;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		if (Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1)
+		{
+			ANSICHAR Buf[257] = {0};
+			const int32 Len = Mod.ArcaneGameId(Buf, sizeof(Buf));
+			if (Len >= 0)
+			{
+				Result = Utf8BytesToFString(Buf, FMath::Min(Len, static_cast<int32>(sizeof(Buf))));
+			}
+		}
+	});
+	return Result;
 }
 
 FArcaneError UArcaneSubsystem::GetLastError() const
@@ -260,23 +467,36 @@ FArcaneError UArcaneSubsystem::GetLastError() const
 
 void UArcaneSubsystem::SetGraphics(const FString& Resolution, const FString& Preset)
 {
-	if (!IsInitialized()) return;
-	FArcanePoweredModule::Get().ArcaneSetGraphics(TCHAR_TO_UTF8(*Resolution), TCHAR_TO_UTF8(*Preset));
+	if (!FArcanePoweredModule::IsAvailable()) return;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		if (Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1)
+		{
+			Mod.ArcaneSetGraphics(TCHAR_TO_UTF8(*Resolution), TCHAR_TO_UTF8(*Preset));
+		}
+	});
 }
 
 // ── Achievements ────────────────────────────────────────────────────────────
 
-bool UArcaneSubsystem::ListAchievements(TArray<FArcaneAchievement>& OutAchievements, FArcaneError& OutError)
+bool UArcaneSubsystem::ListAchievementsNative(TArray<FArcaneAchievement>& OutAchievements, FArcaneError& OutError)
 {
 	OutAchievements.Reset();
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
 
 	FString JsonStr;
-	if (!ReadNativeJsonString(FArcanePoweredModule::Get().ArcaneAchievementsJson, JsonStr, OutError))
+	bool bGot = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = ReadLastNativeError();
-		return false;
-	}
+		if (!ReadNativeJsonStringLocked(Mod.ArcaneAchievementsJson, JsonStr, OutError))
+		{
+			OutError = ReadLastNativeErrorLocked(Mod);
+			return;
+		}
+		bGot = true;
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	if (!bGot) return false;
 
 	TSharedPtr<FJsonObject> Root;
 	const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
@@ -307,38 +527,70 @@ bool UArcaneSubsystem::ListAchievements(TArray<FArcaneAchievement>& OutAchieveme
 	return true;
 }
 
+bool UArcaneSubsystem::ListAchievements(TArray<FArcaneAchievement>& OutAchievements, FArcaneError& OutError)
+{
+	return ListAchievementsNative(OutAchievements, OutError);
+}
+
+bool UArcaneSubsystem::UnlockAchievementNative(const FString& Key, FArcaneError& OutError)
+{
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		ANSICHAR ErrBuf[1024] = {0};
+		if (Mod.ArcaneAchievementUnlock(TCHAR_TO_UTF8(*Key), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	return bOk;
+}
+
 bool UArcaneSubsystem::UnlockAchievement(const FString& Key, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	if (FArcanePoweredModule::Get().ArcaneAchievementUnlock(TCHAR_TO_UTF8(*Key), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
-	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+	return UnlockAchievementNative(Key, OutError);
 }
 
 bool UArcaneSubsystem::IsAchievementUnlocked(const FString& Key) const
 {
-	if (!IsInitialized()) return false;
-	return FArcanePoweredModule::Get().ArcaneAchievementIsUnlocked(TCHAR_TO_UTF8(*Key)) == 1;
+	if (!FArcanePoweredModule::IsAvailable()) return false;
+	bool bUnlocked = false;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		if (Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1)
+		{
+			bUnlocked = Mod.ArcaneAchievementIsUnlocked(TCHAR_TO_UTF8(*Key)) == 1;
+		}
+	});
+	return bUnlocked;
 }
 
 // ── Cloud Saves ─────────────────────────────────────────────────────────────
 
-bool UArcaneSubsystem::ListSaves(TArray<FArcaneSaveSlot>& OutSlots, FArcaneError& OutError)
+bool UArcaneSubsystem::ListSavesNative(TArray<FArcaneSaveSlot>& OutSlots, FArcaneError& OutError)
 {
 	OutSlots.Reset();
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
 
 	FString JsonStr;
-	if (!ReadNativeJsonString(FArcanePoweredModule::Get().ArcaneSavesListJson, JsonStr, OutError))
+	bool bGot = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = ReadLastNativeError();
-		return false;
-	}
+		if (!ReadNativeJsonStringLocked(Mod.ArcaneSavesListJson, JsonStr, OutError))
+		{
+			OutError = ReadLastNativeErrorLocked(Mod);
+			return;
+		}
+		bGot = true;
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	if (!bGot) return false;
 
 	TSharedPtr<FJsonObject> Root;
 	const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
@@ -365,86 +617,43 @@ bool UArcaneSubsystem::ListSaves(TArray<FArcaneSaveSlot>& OutSlots, FArcaneError
 	return true;
 }
 
-bool UArcaneSubsystem::ReadSave(const FString& Slot, TArray<uint8>& OutData, bool& bOutFound, FArcaneError& OutError)
+bool UArcaneSubsystem::ListSaves(TArray<FArcaneSaveSlot>& OutSlots, FArcaneError& OutError)
 {
-	OutData.Reset();
-	bOutFound = false;
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-
-	FTCHARToUTF8 SlotUtf8(*Slot);
-	TArray<uint8> Buffer;
-	Buffer.SetNumUninitialized(64 * 1024);
-	size_t Required = 0;
-
-	int32 Rc = FArcanePoweredModule::Get().ArcaneSavesRead(SlotUtf8.Get(), Buffer.GetData(), Buffer.Num(), &Required);
-	if (Rc == ArcaneErrBufferTooSmall && Required > 0)
-	{
-		Buffer.SetNumUninitialized(static_cast<int32>(Required));
-		Rc = FArcanePoweredModule::Get().ArcaneSavesRead(SlotUtf8.Get(), Buffer.GetData(), Buffer.Num(), &Required);
-	}
-
-	if (Rc >= 0)
-	{
-		Buffer.SetNum(Rc, false);
-		OutData = MoveTemp(Buffer);
-		bOutFound = true;
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-
-	if (Rc == ArcaneErrNotFound)
-	{
-		bOutFound = false;
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-
-	OutError = ReadLastNativeError();
-	if (!OutError.IsError())
-	{
-		OutError.Code = EArcaneErrorCode::Unknown;
-		OutError.CodeName = TEXT("unknown");
-		OutError.Message = FString::Printf(TEXT("Reading save slot '%s' failed (code %d)."), *Slot, Rc);
-	}
-	return false;
+	return ListSavesNative(OutSlots, OutError);
 }
 
-bool UArcaneSubsystem::ReadSaveString(const FString& Slot, FString& OutText, bool& bOutFound, FArcaneError& OutError)
+bool UArcaneSubsystem::ReadSave(const FString& Slot, TArray<uint8>& OutData, bool& bOutFound, FArcaneError& OutError)
+{
+	return ReadSaveBytesInternal(Slot, OutData, bOutFound, OutError);
+}
+
+bool UArcaneSubsystem::ReadSaveStringNative(const FString& Slot, FString& OutText, bool& bOutFound, FArcaneError& OutError)
 {
 	OutText.Reset();
 	TArray<uint8> Bytes;
-	if (!ReadSave(Slot, Bytes, bOutFound, OutError))
+	if (!ReadSaveBytesInternal(Slot, Bytes, bOutFound, OutError))
 	{
 		return false;
 	}
 	if (bOutFound && Bytes.Num() > 0)
 	{
-		Bytes.Add(0);
-		OutText = UTF8_TO_TCHAR(reinterpret_cast<const ANSICHAR*>(Bytes.GetData()));
+		FUTF8ToTCHAR Conv(reinterpret_cast<const ANSICHAR*>(Bytes.GetData()), Bytes.Num());
+		OutText = FString(Conv.Length(), Conv.Get());
 	}
 	return true;
 }
 
-bool UArcaneSubsystem::WriteSave(const FString& Slot, const TArray<uint8>& Data, FArcaneError& OutError)
+bool UArcaneSubsystem::ReadSaveString(const FString& Slot, FString& OutText, bool& bOutFound, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	const int32 Rc = FArcanePoweredModule::Get().ArcaneSavesWrite(
-		TCHAR_TO_UTF8(*Slot),
-		Data.Num() > 0 ? Data.GetData() : nullptr,
-		static_cast<size_t>(Data.Num()),
-		ErrBuf,
-		sizeof(ErrBuf));
-	if (Rc == ArcaneOk)
-	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+	return ReadSaveStringNative(Slot, OutText, bOutFound, OutError);
 }
 
-bool UArcaneSubsystem::WriteSaveString(const FString& Slot, const FString& Text, FArcaneError& OutError)
+bool UArcaneSubsystem::WriteSave(const FString& Slot, const TArray<uint8>& Data, FArcaneError& OutError)
+{
+	return WriteSaveBytesInternal(Slot, Data, OutError);
+}
+
+bool UArcaneSubsystem::WriteSaveStringNative(const FString& Slot, const FString& Text, FArcaneError& OutError)
 {
 	FTCHARToUTF8 Utf8(*Text);
 	TArray<uint8> Bytes;
@@ -452,33 +661,51 @@ bool UArcaneSubsystem::WriteSaveString(const FString& Slot, const FString& Text,
 	{
 		Bytes.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
 	}
-	return WriteSave(Slot, Bytes, OutError);
+	return WriteSaveBytesInternal(Slot, Bytes, OutError);
+}
+
+bool UArcaneSubsystem::WriteSaveString(const FString& Slot, const FString& Text, FArcaneError& OutError)
+{
+	return WriteSaveStringNative(Slot, Text, OutError);
 }
 
 bool UArcaneSubsystem::DeleteSave(const FString& Slot, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	if (FArcanePoweredModule::Get().ArcaneSavesDelete(TCHAR_TO_UTF8(*Slot), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+		ANSICHAR ErrBuf[1024] = {0};
+		if (Mod.ArcaneSavesDelete(TCHAR_TO_UTF8(*Slot), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	return bOk;
 }
 
 bool UArcaneSubsystem::GetSaveStatus(FArcaneSaveStatus& OutStatus, FArcaneError& OutError)
 {
 	OutStatus = FArcaneSaveStatus();
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
 
 	FString JsonStr;
-	if (!ReadNativeJsonString(FArcanePoweredModule::Get().ArcaneSavesStatusJson, JsonStr, OutError))
+	bool bGot = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = ReadLastNativeError();
-		return false;
-	}
+		if (!ReadNativeJsonStringLocked(Mod.ArcaneSavesStatusJson, JsonStr, OutError))
+		{
+			OutError = ReadLastNativeErrorLocked(Mod);
+			return;
+		}
+		bGot = true;
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	if (!bGot) return false;
 
 	TSharedPtr<FJsonObject> Root;
 	if (!ParseJsonObject(JsonStr, Root))
@@ -502,30 +729,43 @@ bool UArcaneSubsystem::GetSaveStatus(FArcaneSaveStatus& OutStatus, FArcaneError&
 
 bool UArcaneSubsystem::FlushSaves(FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	if (FArcanePoweredModule::Get().ArcaneSavesFlush(ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+		ANSICHAR ErrBuf[1024] = {0};
+		if (Mod.ArcaneSavesFlush(ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	return bOk;
 }
 
 // ── Friends ─────────────────────────────────────────────────────────────────
 
-bool UArcaneSubsystem::ListFriends(TArray<FArcaneFriend>& OutFriends, FArcaneError& OutError)
+bool UArcaneSubsystem::ListFriendsNative(TArray<FArcaneFriend>& OutFriends, FArcaneError& OutError)
 {
 	OutFriends.Reset();
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
 
 	FString JsonStr;
-	if (!ReadNativeJsonString(FArcanePoweredModule::Get().ArcaneFriendsJson, JsonStr, OutError))
+	bool bGot = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = ReadLastNativeError();
-		return false;
-	}
+		if (!ReadNativeJsonStringLocked(Mod.ArcaneFriendsJson, JsonStr, OutError))
+		{
+			OutError = ReadLastNativeErrorLocked(Mod);
+			return;
+		}
+		bGot = true;
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	if (!bGot) return false;
 
 	TSharedPtr<FJsonObject> Root;
 	const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
@@ -551,17 +791,28 @@ bool UArcaneSubsystem::ListFriends(TArray<FArcaneFriend>& OutFriends, FArcaneErr
 	return true;
 }
 
+bool UArcaneSubsystem::ListFriends(TArray<FArcaneFriend>& OutFriends, FArcaneError& OutError)
+{
+	return ListFriendsNative(OutFriends, OutError);
+}
+
 bool UArcaneSubsystem::SendFriendRequest(const FString& UserId, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	if (FArcanePoweredModule::Get().ArcaneFriendRequest(TCHAR_TO_UTF8(*UserId), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+		ANSICHAR ErrBuf[1024] = {0};
+		if (Mod.ArcaneFriendRequest(TCHAR_TO_UTF8(*UserId), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	return bOk;
 }
 
 // ── P2P Lobbies ─────────────────────────────────────────────────────────────
@@ -601,31 +852,49 @@ bool UArcaneSubsystem::ParseLobbyJson(const FString& JsonStr, FArcaneLobby& OutL
 	return true;
 }
 
-bool UArcaneSubsystem::CreateLobby(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError)
+bool UArcaneSubsystem::CreateLobbyNative(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	TArray<ANSICHAR> Buf;
-	Buf.SetNumZeroed(16384);
-	FTCHARToUTF8 PayloadUtf8(*PayloadBase64);
-	const char* PayloadPtr = PayloadBase64.IsEmpty() ? nullptr : PayloadUtf8.Get();
-	const int32 Rc = FArcanePoweredModule::Get().ArcaneLobbyCreate(
-		static_cast<uint8>(FMath::Clamp(MaxPlayers, 2, 255)),
-		static_cast<int32>(Visibility),
-		PayloadPtr,
-		Buf.GetData(),
-		static_cast<size_t>(Buf.Num()));
-	if (Rc >= 0 && ParseLobbyJson(UTF8_TO_TCHAR(Buf.GetData()), OutLobby))
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+
+	FString JsonStr;
+	bool bGot = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		TArray<ANSICHAR> Buf;
+		Buf.SetNumZeroed(LobbySingleShotBufferSize);
+		FTCHARToUTF8 PayloadUtf8(*PayloadBase64);
+		const char* PayloadPtr = PayloadBase64.IsEmpty() ? nullptr : PayloadUtf8.Get();
+		const int32 Rc = Mod.ArcaneLobbyCreate(
+			static_cast<uint8>(FMath::Clamp(MaxPlayers, 2, 255)),
+			static_cast<int32>(Visibility),
+			PayloadPtr,
+			Buf.GetData(),
+			static_cast<size_t>(Buf.Num()));
+		if (Rc >= 0)
+		{
+			JsonStr = Utf8BytesToFString(Buf.GetData(), FMath::Min(Rc, Buf.Num()));
+			bGot = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	if (bGot && ParseLobbyJson(JsonStr, OutLobby))
 	{
 		OutError = FArcaneError::Ok();
 		return true;
 	}
-	OutError = ReadLastNativeError();
 	return false;
+}
+
+bool UArcaneSubsystem::CreateLobby(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError)
+{
+	return CreateLobbyNative(MaxPlayers, Visibility, PayloadBase64, OutLobby, OutError);
 }
 
 bool UArcaneSubsystem::CreateLobbyWithHostLeave(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, EArcaneHostLeave HostLeave, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
 	static const TCHAR* VisibilityNames[] = { TEXT("friends"), TEXT("code"), TEXT("friends_and_code"), TEXT("public") };
 	TSharedRef<FJsonObject> Options = MakeShared<FJsonObject>();
 	Options->SetNumberField(TEXT("max_players"), FMath::Clamp(MaxPlayers, 2, 64));
@@ -639,134 +908,234 @@ bool UArcaneSubsystem::CreateLobbyWithHostLeave(int32 MaxPlayers, EArcaneLobbyVi
 	TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OptionsJson);
 	FJsonSerializer::Serialize(Options, Writer);
 
-	TArray<ANSICHAR> Buf;
-	Buf.SetNumZeroed(16384);
-	const int32 Rc = FArcanePoweredModule::Get().ArcaneLobbyCreateJson(
-		TCHAR_TO_UTF8(*OptionsJson),
-		Buf.GetData(),
-		static_cast<size_t>(Buf.Num()));
-	if (Rc >= 0 && ParseLobbyJson(UTF8_TO_TCHAR(Buf.GetData()), OutLobby))
+	FString JsonStr;
+	bool bGot = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		TArray<ANSICHAR> Buf;
+		Buf.SetNumZeroed(LobbySingleShotBufferSize);
+		const int32 Rc = Mod.ArcaneLobbyCreateJson(
+			TCHAR_TO_UTF8(*OptionsJson),
+			Buf.GetData(),
+			static_cast<size_t>(Buf.Num()));
+		if (Rc >= 0)
+		{
+			JsonStr = Utf8BytesToFString(Buf.GetData(), FMath::Min(Rc, Buf.Num()));
+			bGot = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	if (bGot && ParseLobbyJson(JsonStr, OutLobby))
 	{
 		OutError = FArcaneError::Ok();
 		return true;
 	}
-	OutError = ReadLastNativeError();
+	return false;
+}
+
+bool UArcaneSubsystem::JoinLobbyByCodeNative(const FString& JoinCode, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError)
+{
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+
+	FString JsonStr;
+	bool bGot = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		TArray<ANSICHAR> Buf;
+		Buf.SetNumZeroed(LobbySingleShotBufferSize);
+		FTCHARToUTF8 PayloadUtf8(*PayloadBase64);
+		const char* PayloadPtr = PayloadBase64.IsEmpty() ? nullptr : PayloadUtf8.Get();
+		const int32 Rc = Mod.ArcaneLobbyJoinCode(
+			TCHAR_TO_UTF8(*JoinCode),
+			PayloadPtr,
+			Buf.GetData(),
+			static_cast<size_t>(Buf.Num()));
+		if (Rc >= 0)
+		{
+			JsonStr = Utf8BytesToFString(Buf.GetData(), FMath::Min(Rc, Buf.Num()));
+			bGot = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	if (bGot && ParseLobbyJson(JsonStr, OutLobby))
+	{
+		OutError = FArcaneError::Ok();
+		return true;
+	}
 	return false;
 }
 
 bool UArcaneSubsystem::JoinLobbyByCode(const FString& JoinCode, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	TArray<ANSICHAR> Buf;
-	Buf.SetNumZeroed(16384);
-	FTCHARToUTF8 PayloadUtf8(*PayloadBase64);
-	const char* PayloadPtr = PayloadBase64.IsEmpty() ? nullptr : PayloadUtf8.Get();
-	const int32 Rc = FArcanePoweredModule::Get().ArcaneLobbyJoinCode(
-		TCHAR_TO_UTF8(*JoinCode),
-		PayloadPtr,
-		Buf.GetData(),
-		static_cast<size_t>(Buf.Num()));
-	if (Rc >= 0 && ParseLobbyJson(UTF8_TO_TCHAR(Buf.GetData()), OutLobby))
-	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+	return JoinLobbyByCodeNative(JoinCode, PayloadBase64, OutLobby, OutError);
 }
 
 bool UArcaneSubsystem::JoinLobby(const FString& LobbyId, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	TArray<ANSICHAR> Buf;
-	Buf.SetNumZeroed(16384);
-	FTCHARToUTF8 PayloadUtf8(*PayloadBase64);
-	const char* PayloadPtr = PayloadBase64.IsEmpty() ? nullptr : PayloadUtf8.Get();
-	const int32 Rc = FArcanePoweredModule::Get().ArcaneLobbyJoin(
-		TCHAR_TO_UTF8(*LobbyId),
-		PayloadPtr,
-		Buf.GetData(),
-		static_cast<size_t>(Buf.Num()));
-	if (Rc >= 0 && ParseLobbyJson(UTF8_TO_TCHAR(Buf.GetData()), OutLobby))
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+
+	FString JsonStr;
+	bool bGot = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		TArray<ANSICHAR> Buf;
+		Buf.SetNumZeroed(LobbySingleShotBufferSize);
+		FTCHARToUTF8 PayloadUtf8(*PayloadBase64);
+		const char* PayloadPtr = PayloadBase64.IsEmpty() ? nullptr : PayloadUtf8.Get();
+		const int32 Rc = Mod.ArcaneLobbyJoin(
+			TCHAR_TO_UTF8(*LobbyId),
+			PayloadPtr,
+			Buf.GetData(),
+			static_cast<size_t>(Buf.Num()));
+		if (Rc >= 0)
+		{
+			JsonStr = Utf8BytesToFString(Buf.GetData(), FMath::Min(Rc, Buf.Num()));
+			bGot = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	if (bGot && ParseLobbyJson(JsonStr, OutLobby))
 	{
 		OutError = FArcaneError::Ok();
 		return true;
 	}
-	OutError = ReadLastNativeError();
 	return false;
 }
 
 bool UArcaneSubsystem::GetLobby(const FString& LobbyId, FArcaneLobby& OutLobby, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	TArray<ANSICHAR> Buf;
-	Buf.SetNumZeroed(16384);
-	const int32 Rc = FArcanePoweredModule::Get().ArcaneLobbyGet(
-		TCHAR_TO_UTF8(*LobbyId),
-		Buf.GetData(),
-		static_cast<size_t>(Buf.Num()));
-	if (Rc >= 0 && ParseLobbyJson(UTF8_TO_TCHAR(Buf.GetData()), OutLobby))
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+
+	FString JsonStr;
+	bool bGot = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		FTCHARToUTF8 LobbyIdUtf8(*LobbyId);
+		TArray<ANSICHAR> Buf;
+		Buf.SetNumZeroed(LobbyGetInitialBufferSize);
+		int32 Rc = Mod.ArcaneLobbyGet(
+			LobbyIdUtf8.Get(),
+			Buf.GetData(),
+			static_cast<size_t>(Buf.Num()));
+		while (Rc == ArcaneErrBufferTooSmall && Buf.Num() < MaxDynamicBufferSize)
+		{
+			Buf.SetNumZeroed(FMath::Min(Buf.Num() * 2, MaxDynamicBufferSize));
+			Rc = Mod.ArcaneLobbyGet(
+				LobbyIdUtf8.Get(),
+				Buf.GetData(),
+				static_cast<size_t>(Buf.Num()));
+		}
+		if (Rc >= 0)
+		{
+			JsonStr = Utf8BytesToFString(Buf.GetData(), FMath::Min(Rc, Buf.Num()));
+			bGot = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	if (bGot && ParseLobbyJson(JsonStr, OutLobby))
 	{
 		OutError = FArcaneError::Ok();
 		return true;
 	}
-	OutError = ReadLastNativeError();
 	return false;
 }
 
 bool UArcaneSubsystem::InviteToLobby(const FString& LobbyId, const FString& UserId, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	if (FArcanePoweredModule::Get().ArcaneLobbyInvite(TCHAR_TO_UTF8(*LobbyId), TCHAR_TO_UTF8(*UserId), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+		ANSICHAR ErrBuf[1024] = {0};
+		if (Mod.ArcaneLobbyInvite(TCHAR_TO_UTF8(*LobbyId), TCHAR_TO_UTF8(*UserId), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	return bOk;
 }
 
 bool UArcaneSubsystem::LeaveLobby(const FString& LobbyId, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	if (FArcanePoweredModule::Get().ArcaneLobbyLeave(TCHAR_TO_UTF8(*LobbyId), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+		ANSICHAR ErrBuf[1024] = {0};
+		if (Mod.ArcaneLobbyLeave(TCHAR_TO_UTF8(*LobbyId), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	return bOk;
 }
 
 bool UArcaneSubsystem::CloseLobby(const FString& LobbyId, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	if (FArcanePoweredModule::Get().ArcaneLobbyClose(TCHAR_TO_UTF8(*LobbyId), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+		ANSICHAR ErrBuf[1024] = {0};
+		if (Mod.ArcaneLobbyClose(TCHAR_TO_UTF8(*LobbyId), ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	return bOk;
 }
 
 FString UArcaneSubsystem::GetLaunchJoinCode() const
 {
-	if (!IsInitialized()) return FString();
-	ANSICHAR Buf[32] = {0};
-	return FArcanePoweredModule::Get().ArcaneLaunchJoinCode(Buf, sizeof(Buf)) >= 0 ? UTF8_TO_TCHAR(Buf) : FString();
+	if (!FArcanePoweredModule::IsAvailable()) return FString();
+	FString Result;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		if (Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1)
+		{
+			ANSICHAR Buf[32] = {0};
+			const int32 Len = Mod.ArcaneLaunchJoinCode(Buf, sizeof(Buf));
+			if (Len >= 0)
+			{
+				Result = Utf8BytesToFString(Buf, FMath::Min(Len, static_cast<int32>(sizeof(Buf))));
+			}
+		}
+	});
+	return Result;
 }
 
 void UArcaneSubsystem::PumpLobbyEvents()
 {
-	if (!OnLobbyEvent.IsBound()) return;
+	if (!OnLobbyEvent.IsBound() || !FArcanePoweredModule::IsAvailable()) return;
 
 	FString JsonStr;
 	FArcaneError Err;
-	if (!ReadNativeJsonString(FArcanePoweredModule::Get().ArcaneLobbyEventsJson, JsonStr, Err))
+	bool bGot = false;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		bGot = ReadNativeJsonStringLocked(Mod.ArcaneLobbyEventsJson, JsonStr, Err);
+	});
+	if (!bGot)
 	{
 		return;
 	}
@@ -808,71 +1177,123 @@ void UArcaneSubsystem::PumpLobbyEvents()
 
 // ── Coop Network ────────────────────────────────────────────────────────────
 
+static std::atomic<uint32> GNetGeneration{0};
+
 bool UArcaneSubsystem::OpenNet(const FString& LobbyId, bool bAllowRelay, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	if (FArcanePoweredModule::Get().ArcaneNetOpen(TCHAR_TO_UTF8(*LobbyId), bAllowRelay ? 1 : 0, ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		OutError = FArcaneError::Ok();
-		return true;
-	}
-	OutError = ReadLastNativeError();
-	return false;
+		ANSICHAR ErrBuf[1024] = {0};
+		if (Mod.ArcaneNetOpen(TCHAR_TO_UTF8(*LobbyId), bAllowRelay ? 1 : 0, ErrBuf, sizeof(ErrBuf)) == ArcaneOk)
+		{
+			++GNetGeneration;
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	return bOk;
 }
 
 bool UArcaneSubsystem::SendNetMessage(int32 Peer, EArcaneNetChannel Channel, const TArray<uint8>& Data, FArcaneError& OutError)
 {
-	if (!IsNativeLoaded()) { OutError = MakePluginMissingError(); return false; }
-	ANSICHAR ErrBuf[1024] = {0};
-	const int32 Rc = FArcanePoweredModule::Get().ArcaneNetSend(
-		static_cast<uint16>(Peer),
-		static_cast<int32>(Channel),
-		Data.Num() > 0 ? Data.GetData() : nullptr,
-		static_cast<size_t>(Data.Num()),
-		ErrBuf,
-		sizeof(ErrBuf));
-	if (Rc == ArcaneOk)
+	if (Peer < 0 || Peer > 0xFFFF)
 	{
-		OutError = FArcaneError::Ok();
-		return true;
+		OutError = MakeInvalidArgumentError(TEXT("Peer id must be between 0 and 65535."));
+		return false;
 	}
-	OutError = ReadLastNativeError();
-	return false;
+	if (!FArcanePoweredModule::IsAvailable()) { OutError = MakePluginMissingError(); return false; }
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		ANSICHAR ErrBuf[1024] = {0};
+		const int32 Rc = Mod.ArcaneNetSend(
+			static_cast<uint16>(Peer),
+			static_cast<int32>(Channel),
+			Data.Num() > 0 ? Data.GetData() : nullptr,
+			static_cast<size_t>(Data.Num()),
+			ErrBuf,
+			sizeof(ErrBuf));
+		if (Rc == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan) { OutError = MakePluginMissingError(); return false; }
+	return bOk;
 }
 
 void UArcaneSubsystem::CloseNet()
 {
-	if (IsNativeLoaded())
+	if (FArcanePoweredModule::IsAvailable())
 	{
-		FArcanePoweredModule::Get().ArcaneNetClose();
+		FArcanePoweredModule::Get().WithNativeReadLock([](const FArcanePoweredModule& Mod)
+		{
+			++GNetGeneration;
+			Mod.ArcaneNetClose();
+		});
 	}
 }
 
 bool UArcaneSubsystem::IsNetOpen() const
 {
-	return IsInitialized() && FArcanePoweredModule::Get().ArcaneNetIsOpen() == 1;
+	if (!FArcanePoweredModule::IsAvailable()) return false;
+	bool bOpen = false;
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		bOpen = Mod.ArcaneIsInitialized != nullptr && Mod.ArcaneIsInitialized() == 1 && Mod.ArcaneNetIsOpen() == 1;
+	});
+	return bOpen;
 }
 
 void UArcaneSubsystem::PumpNetMessages()
 {
-	if (!OnNetMessage.IsBound() || !IsNetOpen()) return;
+	if (!OnNetMessage.IsBound() || !FArcanePoweredModule::IsAvailable()) return;
 
-	TArray<uint8> Buf;
-	Buf.SetNumUninitialized(65536);
-	for (int32 Count = 0; Count < 64; ++Count)
+	TArray<FArcaneNetMessage> Messages;
+	const uint32 Generation = GNetGeneration.load();
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		uint16 Peer = 0;
-		int32 Channel = 0;
-		const int32 Len = FArcanePoweredModule::Get().ArcaneNetReceive(&Peer, &Channel, Buf.GetData(), static_cast<size_t>(Buf.Num()));
-		if (Len <= 0)
+		if (Mod.ArcaneIsInitialized == nullptr || Mod.ArcaneIsInitialized() != 1 || Mod.ArcaneNetIsOpen() != 1)
+		{
+			return;
+		}
+
+		TArray<uint8> Buf;
+		Buf.SetNumUninitialized(65536);
+		for (int32 Count = 0; Count < 64; ++Count)
+		{
+			uint16 Peer = 0;
+			int32 Channel = 0;
+			const int32 Len = Mod.ArcaneNetReceive(&Peer, &Channel, Buf.GetData(), static_cast<size_t>(Buf.Num()));
+			if (Len < 0 || Len > Buf.Num())
+			{
+				break;
+			}
+			FArcaneNetMessage Msg;
+			Msg.Peer = static_cast<int32>(Peer);
+			Msg.Channel = Channel == 1 ? EArcaneNetChannel::Unreliable : EArcaneNetChannel::Reliable;
+			if (Len > 0)
+			{
+				Msg.Data.Append(Buf.GetData(), Len);
+			}
+			Messages.Add(MoveTemp(Msg));
+		}
+	});
+
+	for (const FArcaneNetMessage& Msg : Messages)
+	{
+		if (GNetGeneration.load() != Generation)
 		{
 			break;
 		}
-		FArcaneNetMessage Msg;
-		Msg.Peer = static_cast<int32>(Peer);
-		Msg.Channel = Channel == 1 ? EArcaneNetChannel::Unreliable : EArcaneNetChannel::Reliable;
-		Msg.Data.Append(Buf.GetData(), Len);
 		OnNetMessage.Broadcast(Msg);
 	}
 }

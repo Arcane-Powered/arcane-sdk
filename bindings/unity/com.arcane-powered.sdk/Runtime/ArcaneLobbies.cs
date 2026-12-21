@@ -134,7 +134,8 @@ namespace ArcanePowered
                 (buffer, length) =>
                     ArcaneNative.arcane_sdk_lobby_create(capacity, rawVisibility, encoded, buffer, length),
                 out lobby,
-                out error);
+                out error,
+                false);
         }
 
         /// <summary>Open a lobby, throwing <see cref="ArcaneException"/> on failure.</summary>
@@ -222,7 +223,8 @@ namespace ArcanePowered
             return ReadLobby(
                 (buffer, length) => ArcaneNative.arcane_sdk_lobby_create_json(body, buffer, length),
                 out lobby,
-                out error);
+                out error,
+                false);
         }
 
         /// <summary>Open a lobby from options, throwing <see cref="ArcaneException"/> on failure.</summary>
@@ -378,7 +380,8 @@ namespace ArcanePowered
             return ReadLobby(
                 (buffer, length) => ArcaneNative.arcane_sdk_lobby_set_metadata(id, body, buffer, length),
                 out lobby,
-                out error);
+                out error,
+                false);
         }
 
         /// <summary>Replace a lobby's metadata, throwing on failure.</summary>
@@ -436,7 +439,8 @@ namespace ArcanePowered
             return ReadLobby(
                 (buffer, length) => ArcaneNative.arcane_sdk_lobby_join(id, encoded, buffer, length),
                 out lobby,
-                out error);
+                out error,
+                false);
         }
 
         /// <summary>Join a lobby by id, throwing on failure.</summary>
@@ -497,7 +501,8 @@ namespace ArcanePowered
             return ReadLobby(
                 (buffer, length) => ArcaneNative.arcane_sdk_lobby_join_code(code, encoded, buffer, length),
                 out lobby,
-                out error);
+                out error,
+                false);
         }
 
         /// <summary>Join by code, throwing on failure.</summary>
@@ -824,12 +829,16 @@ namespace ArcanePowered
 
         // --- Plumbing ------------------------------------------------------
 
-        private static bool ReadLobby(ArcaneBuffer.Getter getter, out ArcaneLobby lobby, out ArcaneError error)
+        private static bool ReadLobby(
+            ArcaneBuffer.Getter getter,
+            out ArcaneLobby lobby,
+            out ArcaneError error,
+            bool retryOnTooSmall = true)
         {
             lobby = null;
 
             ArcaneJson root;
-            if (!ArcaneCall.ReadJson(getter, ArcaneBuffer.LobbyBufferSize, out root, out error))
+            if (!ArcaneCall.ReadJson(getter, ArcaneBuffer.LobbyBufferSize, out root, out error, retryOnTooSmall))
             {
                 return false;
             }

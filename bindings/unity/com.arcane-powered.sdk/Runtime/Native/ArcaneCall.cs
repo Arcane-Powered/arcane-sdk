@@ -74,7 +74,8 @@ namespace ArcanePowered.Native
             ArcaneBuffer.Getter getter,
             int initialSize,
             out ArcaneJson root,
-            out ArcaneError error)
+            out ArcaneError error,
+            bool retryOnTooSmall = true)
         {
             root = null;
 
@@ -85,7 +86,7 @@ namespace ArcanePowered.Native
             }
 
             string json;
-            int written = ArcaneBuffer.Read(getter, initialSize, out json);
+            int written = ArcaneBuffer.Read(getter, initialSize, out json, retryOnTooSmall);
 
             if (written < 0)
             {

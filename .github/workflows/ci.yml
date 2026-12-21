@@ -26,8 +26,11 @@ jobs:
       - name: cargo check
         run: cargo check --locked
 
-      - name: cargo test
-        run: cargo test --locked
+      - name: cargo test (lib, production defaults)
+        run: cargo test --locked --lib
+
+      - name: cargo test (dev-overrides)
+        run: cargo test --locked --features dev-overrides
 
       - name: Verify C header (pinned cbindgen)
         run: |

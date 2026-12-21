@@ -2,6 +2,18 @@
 
 This package tracks the version of the native SDK it wraps.
 
+## 0.21.0
+
+### Changed
+
+- Breaking: a title with DRM turned off now needs a signed offline ticket with
+  `drm: false` and `own: true`. Without one, `Init` fails with `ticket_missing`.
+  It needs an Arcane desktop app that issues such tickets.
+- The offline ticket is bound to the machine on every OS, Proton and Wine
+  included, which read the host Linux machine id.
+- Environment variable overrides are ignored unless the SDK was built with the
+  `dev-overrides` feature.
+
 ## 0.20.1
 
 ### Fixed

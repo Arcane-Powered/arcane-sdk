@@ -75,7 +75,7 @@ match ArcaneClient::init() {
 
 Can return any code in the table except `not_initialized`.
 
-`missing_game_id` and `invalid_game_id` come first, before any filesystem or network work: init reads the game id from `ARCANE_GAME_ID`, which Arcane Powered sets when it launches your game. If the cached `drm_enabled` flag is `false`, init succeeds with `DrmDisabled` and never reaches the ticket codes. When the offline check returns `ticket_missing` or `ticket_expired`, init contacts Arcane desktop (and may open it), which adds `not_owned`, `access_expired`, `not_released`, `demo_build_required`, `network_required`, `not_authenticated` and `arcane_unavailable` to the possible outcomes.
+`missing_game_id` and `invalid_game_id` come first, before any filesystem or network work: init reads the game id from `ARCANE_GAME_ID`, which Arcane Powered sets when it launches your game. If the title has DRM off and a signed `drm: false` ticket is present, init succeeds with `DrmDisabled`; without that ticket it fails with `ticket_missing`. When the offline check returns `ticket_missing` or `ticket_expired`, init contacts Arcane desktop (and may open it), which adds `not_owned`, `access_expired`, `not_released`, `demo_build_required`, `network_required`, `not_authenticated` and `arcane_unavailable` to the possible outcomes.
 
 The play session opened by `init` never surfaces an error; see [Session](/concepts/session).
 

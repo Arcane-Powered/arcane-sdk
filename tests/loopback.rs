@@ -18,13 +18,81 @@ use arcane_sdk::ffi;
 use arcane_sdk::{
     ArcaneClient, FriendEvent, HostLeave, LobbyEvent, LobbyOptions, LobbyQuery, OwnershipStatus, TrackingState, Visibility,
 };
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use serde_json::json;
 use tempfile::TempDir;
 
 const GAME_ID: &str = "7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34";
+const KID: &str = "test-signing-key";
+const PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgSLMeeFfBzO3gTkgm
+MRRokxGE4otJKfAV1KkC/+VN0UChRANCAATBUnxtU5F3q1nKibTMC7FzNXJ/vi2n
+k/rKqhYBgk+LxyHx9OlwZnXGNs+Ew+eGZUatvFi0TdCSkcb6an0Z5ZPD
+-----END PRIVATE KEY-----";
+const PUBLIC_X: &str = "wVJ8bVORd6tZyom0zAuxczVyf74tp5P6yqoWAYJPi8c";
+const PUBLIC_Y: &str = "IfH06XBmdcY2z4TD54ZlRq28WLRN0JKRxvpqfRnlk8M";
 const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `ARCANE_GAME_ID`, `ARCANE_SDK_PORT` and `ARCANE_DRM_ROOT` are process-global.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+fn sign_drm_off_jwt(user_id: &str, game_id: &str) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs() as i64;
+    let claims = json!({
+        "sub": user_id,
+        "gid": game_id,
+        "own": true,
+        "drm": false,
+        "iat": now - 60,
+        "nbf": now - 60,
+        "exp": now + 3600,
+        "jti": "loopback-drm-off",
+        "ver": 1,
+        "iss": "arcane-drm",
+        "aud": "arcane-game-sdk",
+    });
+    let mut header = Header::new(Algorithm::ES256);
+    header.kid = Some(KID.into());
+    let key = EncodingKey::from_ec_pem(PRIVATE_KEY_PEM.as_bytes()).expect("signing key");
+    jsonwebtoken::encode(&header, &claims, &key).expect("sign drm-off ticket")
+}
+
+fn write_signed_drm_off_ticket(drm_root: &Path, user_id: &str, game_id: &str) {
+    write_file(
+        &drm_root.join("jwks.json"),
+        &json!({
+            "keys": [{
+                "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig",
+                "kid": KID, "x": PUBLIC_X, "y": PUBLIC_Y,
+            }]
+        })
+        .to_string(),
+    );
+    write_file(
+        &drm_root.join("session.json"),
+        &format!(r#"{{"user_id":"{user_id}","updated_at":1}}"#),
+    );
+    let jwt = sign_drm_off_jwt(user_id, game_id);
+    write_file(
+        &drm_root
+            .join("tickets")
+            .join(user_id)
+            .join(format!("{game_id}.ticket")),
+        &json!({
+            "ticket": jwt,
+            "cached_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2027-01-01T00:00:00Z",
+            "game_id": "game-canonical-id",
+            "user_id": user_id,
+            "device_hash": "",
+            "drm_enabled": false,
+        })
+        .to_string(),
+    );
+}
 
 #[derive(Clone, Copy)]
 struct Reply {
@@ -80,6 +148,8 @@ impl Stub {
         std::env::remove_var("ARCANE_OFFLINE_ONLY");
         std::env::remove_var("ARCANE_SESSION_TICK_MS");
 
+        write_signed_drm_off_ticket(dir.path(), "user-from-health", GAME_ID);
+
         let log = Arc::new(Mutex::new(Vec::new()));
         let served = Arc::clone(&log);
         thread::spawn(move || {
@@ -127,28 +197,11 @@ impl Stub {
     }
 
     fn write_drm_off_ticket(&self, user_id: &str) {
-        write_file(
-            &self.drm_root().join("session.json"),
-            &format!(r#"{{"user_id":"{user_id}","updated_at":1}}"#),
-        );
-        write_file(
-            &self
-                .drm_root()
-                .join("tickets")
-                .join(user_id)
-                .join(format!("{GAME_ID}.ticket")),
-            &format!(
-                r#"{{
-                    "ticket": "",
-                    "cached_at": "2026-01-01T00:00:00Z",
-                    "expires_at": "2027-01-01T00:00:00Z",
-                    "game_id": "game-canonical-id",
-                    "user_id": "{user_id}",
-                    "device_hash": "",
-                    "drm_enabled": false
-                }}"#
-            ),
-        );
+        write_signed_drm_off_ticket(self.drm_root(), user_id, GAME_ID);
+    }
+
+    fn clear_tickets(&self) {
+        let _ = fs::remove_dir_all(self.drm_root().join("tickets"));
     }
 }
 
@@ -242,8 +295,8 @@ const DRM_OFF: Reply = Reply {
 };
 
 #[test]
-fn a_refresh_that_reports_drm_off_succeeds_without_a_ticket() {
-    let _stub = Stub::start(
+fn a_refresh_that_reports_drm_off_without_a_signed_ticket_fails() {
+    let stub = Stub::start(
         Reply {
             status: "200 OK",
             body: r#"{"ok":true,"authenticated":true,"user_id":"user-from-health"}"#,
@@ -253,18 +306,14 @@ fn a_refresh_that_reports_drm_off_succeeds_without_a_ticket() {
             body: r#"{"ok":true,"drm_enabled":false,"game_id":"game-canonical-id"}"#,
         },
     );
+    stub.clear_tickets();
 
-    let client = ArcaneClient::init().expect("init");
-
-    assert_eq!(client.ownership(), OwnershipStatus::DrmDisabled);
-    // user_id comes from /v1/health; game_id is the value init was given, whatever
-    // the refresh response echoed back.
-    assert_eq!(client.user_id(), Some("user-from-health"));
-    assert_eq!(client.game_id(), GAME_ID);
+    let err = ArcaneClient::init().expect_err("unsigned drm_enabled=false must not pass");
+    assert_eq!(err.code(), "ticket_missing");
 }
 
 #[test]
-fn a_refresh_response_field_wins_over_the_health_field() {
+fn an_unsigned_refresh_user_id_cannot_override_the_signed_ticket_sub() {
     let _stub = Stub::start(
         Reply {
             status: "200 OK",
@@ -278,7 +327,9 @@ fn a_refresh_response_field_wins_over_the_health_field() {
 
     let client = ArcaneClient::init().expect("init");
 
-    assert_eq!(client.user_id(), Some("user-from-refresh"));
+    assert_eq!(client.ownership(), OwnershipStatus::DrmDisabled);
+    assert_eq!(client.user_id(), Some("user-from-health"));
+    assert_eq!(client.game_id(), GAME_ID);
 }
 
 #[test]

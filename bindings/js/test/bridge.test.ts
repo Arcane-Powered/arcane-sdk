@@ -10,6 +10,10 @@ function frame(handler: Handler, replyOrigin = HOST) {
 	const calls: { method: string; params: any; targetOrigin: string }[] = [];
 	const self: any = {
 		addEventListener: (_type: string, listener: (event: any) => void) => listeners.push(listener),
+		removeEventListener: (_type: string, listener: (event: any) => void) => {
+			const idx = listeners.indexOf(listener);
+			if (idx >= 0) listeners.splice(idx, 1);
+		},
 	};
 	const parent: any = {
 		postMessage(message: any, targetOrigin: string) {
@@ -17,14 +21,16 @@ function frame(handler: Handler, replyOrigin = HOST) {
 			const reply = handler(message.method, message.params);
 			if (!reply) return;
 			queueMicrotask(() => {
-				for (const listener of listeners) listener({ source: parent, origin: replyOrigin, data: { arcane: 1, id: message.id, ...reply } });
+				for (const listener of [...listeners]) {
+					listener({ source: parent, origin: replyOrigin, data: { arcane: 1, id: message.id, ...reply } });
+				}
 			});
 		},
 	};
 	const emit = (data: unknown, source: unknown = parent, origin = HOST) => {
-		for (const listener of listeners) listener({ source, origin, data });
+		for (const listener of [...listeners]) listener({ source, origin, data });
 	};
-	return { self, parent, calls, emit };
+	return { self, parent, calls, emit, listenerCount: () => listeners.length };
 }
 
 const hello = (rest: Handler = () => null): Handler => (method, params) =>
@@ -40,10 +46,11 @@ describe("init", () => {
 		expect(await arcane.saves.read("slot-1")).toBeNull();
 	});
 
-	test("is unavailable when the host never answers", async () => {
-		const { self, parent } = frame(() => null);
+	test("is unavailable when the host never answers and detaches listener", async () => {
+		const { self, parent, listenerCount } = frame(() => null);
 		const arcane = await Arcane.init({ self, parent, timeoutMs: 20 });
 		expect(arcane.available).toBe(false);
+		expect(listenerCount()).toBe(0);
 		expect(await arcane.friends.list()).toEqual({ friends: [], stale: false });
 	});
 
@@ -114,14 +121,43 @@ describe("calls", () => {
 		expect(arcane.achievements.isUnlocked("a")).toBe(true);
 		expect(arcane.achievements.isUnlocked("b")).toBe(false);
 	});
+
+	test("dispose detaches message listener and rejects pending calls", async () => {
+		const { self, parent, listenerCount } = frame(hello(() => null));
+		const arcane = await Arcane.init({ self, parent });
+		expect(listenerCount()).toBe(1);
+		const pending = arcane.achievements.list().catch((e) => e);
+		arcane.dispose();
+		expect(listenerCount()).toBe(0);
+		const err = await pending;
+		expect(err).toBeInstanceOf(ArcaneError);
+		expect(err.code).toBe("disposed");
+	});
+
+	test("caps pending concurrent requests at 256", async () => {
+		const { self, parent } = frame(hello(() => null));
+		const arcane = await Arcane.init({ self, parent });
+		const inflight: Promise<unknown>[] = [];
+		for (let i = 0; i < 256; i++) {
+			inflight.push(arcane.achievements.list().catch((e) => e));
+		}
+		const overflow = await arcane.achievements.list().catch((e) => e);
+		expect(overflow).toBeInstanceOf(ArcaneError);
+		expect(overflow.code).toBe("too_many_requests");
+		arcane.dispose();
+		await Promise.all(inflight);
+	});
 });
 
 describe("origin", () => {
-	test("hello goes to any origin, then calls are pinned to the host that answered", async () => {
+	test("hello probes allowlist origins with exact targetOrigin, never '*', and pins responder", async () => {
 		const { self, parent, calls, emit } = frame(hello(() => ({ result: { achievements: [] } })));
 		const arcane = await Arcane.init({ self, parent });
 		await arcane.achievements.list();
-		expect(calls[0].targetOrigin).toBe("*");
+		const helloCalls = calls.filter((c) => c.method === "hello");
+		expect(helloCalls.length).toBeGreaterThan(0);
+		expect(helloCalls.every((c) => c.targetOrigin !== "*" && c.targetOrigin !== "null")).toBe(true);
+		expect(helloCalls.some((c) => c.targetOrigin === HOST)).toBe(true);
 		expect(calls.at(-1)?.targetOrigin).toBe(HOST);
 		let paused = 0;
 		arcane.on("pause", () => paused++);
@@ -129,7 +165,7 @@ describe("origin", () => {
 		expect(paused).toBe(0);
 	});
 
-	test("hostOrigin pins every message from the start", async () => {
+	test("hostOrigin pins every message from the start and rejects '*' or 'null'", async () => {
 		const { self, parent, calls } = frame(hello());
 		const arcane = await Arcane.init({ self, parent, hostOrigin: HOST });
 		expect(arcane.available).toBe(true);
@@ -137,6 +173,25 @@ describe("origin", () => {
 		const other = frame(hello());
 		const refused = await Arcane.init({ self: other.self, parent: other.parent, hostOrigin: "http://tauri.localhost", timeoutMs: 20 });
 		expect(refused.available).toBe(false);
+		const wildcard = frame(hello());
+		expect((await Arcane.init({ self: wildcard.self, parent: wildcard.parent, hostOrigin: "*" })).available).toBe(false);
+		const opaque = frame(hello());
+		expect((await Arcane.init({ self: opaque.self, parent: opaque.parent, hostOrigin: "null" })).available).toBe(false);
+	});
+
+	test("rejects evil and opaque replies even when matching allowedOrigins is configured", async () => {
+		const evil = frame(hello(), "https://evil.example");
+		expect((await Arcane.init({ self: evil.self, parent: evil.parent, timeoutMs: 20 })).available).toBe(false);
+		const opaque = frame(hello(), "null");
+		expect((await Arcane.init({ self: opaque.self, parent: opaque.parent, timeoutMs: 20 })).available).toBe(false);
+		const custom = frame(hello(), "https://host.custom.example");
+		const ok = await Arcane.init({
+			self: custom.self,
+			parent: custom.parent,
+			allowedOrigins: ["*", "null", "https://host.custom.example/"],
+		});
+		expect(ok.available).toBe(true);
+		expect(custom.calls.every((c) => c.targetOrigin === "https://host.custom.example")).toBe(true);
 	});
 });
 
@@ -237,13 +292,6 @@ describe("lobbies", () => {
 		const arcane = await Arcane.init({ self, parent, hostOrigin: "http://tauri.localhost/" });
 		expect(arcane.available).toBe(true);
 		expect(calls[0]?.targetOrigin).toBe("http://tauri.localhost");
-	});
-
-	test("an opaque host origin is never learned", async () => {
-		const { self, parent, calls } = frame(hello(() => ({ result: { achievements: [] } })), "null");
-		const arcane = await Arcane.init({ self, parent });
-		await arcane.achievements.list();
-		expect(calls.at(-1)?.targetOrigin).toBe("*");
 	});
 });
 
