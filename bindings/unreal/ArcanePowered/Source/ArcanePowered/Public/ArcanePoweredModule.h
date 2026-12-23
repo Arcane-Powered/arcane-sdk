@@ -9,11 +9,6 @@
 
 DECLARE_LOG_CATEGORY_EXTERN(LogArcanePowered, Log, All);
 
-/**
- * Runtime module that dynamically loads the native Arcane SDK shared library
- * (arcane_sdk.dll / libarcane_sdk.dylib / libarcane_sdk.so) via
- * FPlatformProcess::GetDllHandle and resolves its C ABI exports.
- */
 class ARCANEPOWERED_API FArcanePoweredModule : public IModuleInterface
 {
 public:
@@ -23,13 +18,9 @@ public:
 	static FArcanePoweredModule& Get();
 	static bool IsAvailable();
 
-	/** True when the native shared library was found and all required exports resolved. */
 	bool IsNativeLibraryLoaded() const { return !bShuttingDown.Load() && NativeDllHandle != nullptr && bSymbolsLoaded; }
 
-	/**
-	 * Run Fn under a shared read lock while the native library is loaded and
-	 * not shutting down, so background async tasks cannot race ShutdownModule().
-	 */
+	/** Runs Fn under the lock that blocks unload; false if the library is not loaded. */
 	template <typename FnType>
 	bool WithNativeReadLock(FnType&& Fn) const
 	{
@@ -46,7 +37,6 @@ public:
 		return true;
 	}
 
-	// ── Resolved C ABI function pointers ────────────────────────────────────
 	using FnInit = int (*)(char*, size_t);
 	using FnIsInitialized = int (*)();
 	using FnShutdown = void (*)();

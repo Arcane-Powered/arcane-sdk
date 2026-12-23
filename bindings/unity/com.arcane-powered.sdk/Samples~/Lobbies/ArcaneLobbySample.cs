@@ -4,18 +4,7 @@ using System.Text;
 using ArcanePowered;
 using UnityEngine;
 
-/// <summary>
-/// Hosting and joining with Arcane as the matchmaker: it holds the lobby, the
-/// membership and the join code, and hands every player the connection blobs of
-/// the others. Connecting to them is your netcode's job — this sample just shows
-/// what arrives.
-/// </summary>
-/// <remarks>
-/// The payload here is a made-up endpoint string. In a real game it is whatever
-/// your transport needs to reach a peer: a host endpoint, a relay ticket, a
-/// Steam id. Arcane never reads it, and it must stay under
-/// <see cref="ArcaneLobby.MaxPayloadBytes"/> bytes.
-/// </remarks>
+/// <summary>Hosting and joining lobbies; connecting the players is your netcode's job.</summary>
 public sealed class ArcaneLobbySample : MonoBehaviour
 {
     private const int MaxPlayers = 4;
@@ -28,9 +17,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
 
     private void OnEnable()
     {
-        // Raised on the main thread by the runtime, which drains the SDK's queue
-        // once a second. If you would rather pump it yourself, turn Pump Lobby
-        // Events off in Project Settings and call Arcane.Lobbies.PollEvents().
+        // Raised on the main thread. To pump yourself: Pump Lobby Events off, then PollEvents().
         Arcane.Lobbies.InviteReceived += OnInvite;
         Arcane.Lobbies.MemberJoined += OnMemberJoined;
         Arcane.Lobbies.MemberLeft += OnMemberLeft;
@@ -38,16 +25,13 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         Arcane.Lobbies.HostChanged += OnHostChanged;
         Arcane.Lobbies.ResyncRequested += OnResync;
 
-        // Presence is a separate opt-in: Subscribe arms it (see Update), and
-        // handling the events is what lets the runtime pump them for you.
         Arcane.Friends.PresenceChanged += OnPresenceChanged;
         Arcane.Friends.ResyncRequested += OnFriendsResync;
     }
 
     private void Update()
     {
-        // Subscribe does nothing before the SDK is initialised, which another
-        // script may do after this one is enabled.
+        // Subscribe does nothing before the SDK is initialised.
         if (_followingFriends != Arcane.IsInitialized)
         {
             _followingFriends = Arcane.IsInitialized;
@@ -72,8 +56,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
 
     private void Start()
     {
-        // The player clicked "Join" on a friend in the launcher, and the game was
-        // started with their code. Honour it before showing a menu.
+        // Set when the player clicked "Join" on a friend in the launcher.
         string launchCode = Arcane.Lobbies.LaunchJoinCode;
         if (!string.IsNullOrEmpty(launchCode))
         {
@@ -140,7 +123,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
     {
         GUILayout.Label("Lobby " + _lobby.LobbyId + "  ·  " + _lobby.Members.Length + "/" + _lobby.MaxPlayers);
 
-        // Null for a friends-only lobby, and for anyone who is not the host.
+        // May be null.
         if (!string.IsNullOrEmpty(_lobby.JoinCode))
         {
             GUILayout.Label("Join code: " + _lobby.JoinCode);
@@ -164,9 +147,6 @@ public sealed class ArcaneLobbySample : MonoBehaviour
 
     private async void Host()
     {
-        // Visibility decides who can reach it: friends see FriendsAndCode
-        // lobbies in the launcher, and the six-character code works for anyone
-        // the player sends it to.
         ArcaneLobby lobby = await Arcane.Lobbies.CreateAsync(
             MaxPlayers,
             ArcaneLobbyVisibility.FriendsAndCode,
@@ -193,8 +173,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         {
             if (lobby == null)
             {
-                // lobby_not_found for a mistyped or ended lobby, lobby_full when
-                // somebody took the last seat, not_friends for a friends-only one.
+                // e.g. lobby_not_found, lobby_full, not_friends
                 Log("Could not join: " + Arcane.LastError);
                 return;
             }
@@ -207,15 +186,12 @@ public sealed class ArcaneLobbySample : MonoBehaviour
 
     private void OnFriendsResync(ArcaneFriendEvent resync)
     {
-        // Changes were lost. A game that shows a friends list re-reads it here
-        // with Arcane.Friends.ListAsync().
+        // Changes were lost: re-read with Arcane.Friends.ListAsync().
         Log("Friends resync — re-read the friends list");
     }
 
     private void OnPresenceChanged(ArcaneFriendEvent presence)
     {
-        // InGame means this title; PlayingGameId tells "online" apart from
-        // "online but busy in something else".
         string where = presence.InGame
             ? "in this game"
             : presence.PlayingGameId != null ? "playing something else"
@@ -271,24 +247,20 @@ public sealed class ArcaneLobbySample : MonoBehaviour
 
     private void OnLobbyClosed(ArcaneLobbyEvent lobbyEvent)
     {
-        // The lobby is over for everyone: the host closed it, or left a lobby
-        // created with ArcaneHostLeave.Close (the default).
         Log("The lobby closed");
         _lobby = null;
     }
 
     private void OnHostChanged(ArcaneLobbyEvent lobbyEvent)
     {
-        // Only lobbies created with ArcaneHostLeave.Transfer get here. The coop
-        // network went down with the old host: open it again on the same lobby.
+        // Transfer lobbies only: reopen the coop network.
         Log(lobbyEvent.UserId + " is the host now");
         Refresh();
     }
 
     private void OnResync(ArcaneLobbyEvent lobbyEvent)
     {
-        // Arcane dropped events before this client fetched them, so the member
-        // list built from events may have a hole in it. Ask instead of guessing.
+        // Events were lost: re-read the lobby.
         Log("Resync — re-reading the lobby");
         Refresh();
     }
@@ -304,7 +276,7 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         ArcaneLobby lobby = await Arcane.Lobbies.GetAsync(lobbyId);
         Arcane.RunOnMainThread(() =>
         {
-            // The player may have left, or joined another lobby, meanwhile.
+            // The player may have left meanwhile.
             if (lobby != null && _lobby != null && _lobby.LobbyId == lobbyId)
             {
                 _lobby = lobby;
@@ -312,13 +284,11 @@ public sealed class ArcaneLobbySample : MonoBehaviour
         });
     }
 
-    /// <summary>Whatever your transport needs to reach this player.</summary>
     private static byte[] MyConnectionBlob()
     {
         return Encoding.UTF8.GetBytes("udp://" + SystemInfo.deviceUniqueIdentifier + ":7777");
     }
 
-    /// <summary>Where your netcode takes over.</summary>
     private void ConnectTo(byte[] payload)
     {
         if (payload == null || payload.Length == 0)

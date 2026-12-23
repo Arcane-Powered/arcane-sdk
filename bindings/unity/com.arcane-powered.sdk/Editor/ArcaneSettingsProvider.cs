@@ -6,11 +6,6 @@ using UnityEngine;
 
 namespace ArcanePowered.Editor
 {
-    /// <summary>
-    /// <b>Project Settings ▸ Arcane Powered</b>: the settings asset, and enough
-    /// diagnostics to tell "the plugin is missing" from "the desktop app is not
-    /// running".
-    /// </summary>
     internal static class ArcaneSettingsProvider
     {
         private const string ResourcesFolder = "Assets/Resources";
@@ -32,14 +27,12 @@ namespace ArcanePowered.Editor
             };
         }
 
-        /// <summary>Create the settings asset, or select the one that exists.</summary>
         [MenuItem("Tools/Arcane Powered/Settings", priority = 0)]
         private static void OpenSettings()
         {
             SettingsService.OpenProjectSettings("Project/Arcane Powered");
         }
 
-        /// <summary>Write what the SDK can see right now to the console, for a bug report.</summary>
         [MenuItem("Tools/Arcane Powered/Log diagnostics", priority = 20)]
         private static void LogDiagnostics()
         {

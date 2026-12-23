@@ -1,100 +1,66 @@
-//! Structured SDK errors.
-//!
-//! Every failure carries a stable machine-readable [`ErrorCode`], a player-facing
-//! `message`, a developer-facing `hint` (what to actually do about it), and a
-//! `context` key/value list naming the values that were compared or the paths
-//! that were read. The goal is that a single log line is enough to debug.
-
 use std::fmt;
 
+/// Failure category; [`as_str`](ErrorCode::as_str) is its stable code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
-    /// No ticket cache, or the cached ticket is empty while DRM is on.
     TicketMissing,
-    /// The ticket JWT is past `exp` (beyond clock skew).
+    /// Past `exp`, beyond clock skew.
     TicketExpired,
-    /// Bad JWT, missing/invalid JWKS, wrong title, or `own=false`.
+    /// Bad JWT or JWKS, wrong title or account, or `own=false`.
     TicketInvalid,
-    /// The ticket is bound to a different machine.
     DeviceMismatch,
-    /// The system clock is earlier than the ticket or the last-seen time.
     ClockRollback,
-    /// Cloud confirmed the signed-in account does not own this title.
     NotOwned,
-    /// A free-period copy whose access has ended; buying the game lifts it.
+    /// Free period over.
     AccessExpired,
-    /// A pre-order copy launched before the game's release date.
+    /// Pre-order copy before the release date.
     NotReleased,
-    /// The copy is a demo but the installed build is the full game.
+    /// Demo copy, full-game build installed.
     DemoBuildRequired,
-    /// No usable offline ticket, and a refresh needs the network.
     NetworkRequired,
-    /// Arcane desktop is reachable but nobody is signed in.
     NotAuthenticated,
-    /// Could not reach or launch the Arcane desktop loopback server.
     ArcaneUnavailable,
-    /// The Arcane desktop app does not know this route yet — it predates the
-    /// feature the SDK asked for.
+    /// The desktop app is too old for this call.
     FeatureUnavailable,
-    /// The Arcane desktop app knows the route but not the achievement the game
-    /// asked to unlock.
     UnknownAchievement,
-    /// No open lobby with that id or join code.
     LobbyNotFound,
-    /// The lobby already holds `max_players`.
     LobbyFull,
-    /// The lobby was closed by its host, or its host's session expired.
     LobbyClosed,
-    /// The lobby is visible to the host's friends only, and this player is not
-    /// one of them.
     NotFriends,
-    /// Only the lobby's host may do this — change its metadata or close it.
     NotHost,
-    /// No Arcane account has that id.
     UserNotFound,
-    /// You are already friends with that player, or a friend request between
-    /// you is already pending either way.
+    /// Also when a request is pending either way.
     AlreadyFriends,
-    /// The coop network was asked for a lobby this player is not a member of.
     NotInLobby,
-    /// The Arcane desktop app has no play session open for this game, so it
-    /// will not open the coop network.
+    /// No play session open, so the coop network cannot start.
     NoOpenSession,
-    /// Arcane refused the call because this player made too many of them;
-    /// wait and try again.
     RateLimited,
-    /// `ARCANE_GAME_ID` is unset or empty — the game was not started by Arcane
-    /// Powered, and no developer override is in place.
+    /// `ARCANE_GAME_ID` unset.
     MissingGameId,
-    /// The game id in `ARCANE_GAME_ID` is oversized or has forbidden characters.
     InvalidGameId,
-    /// An argument other than the game id is empty, oversized, or has
-    /// forbidden characters.
     InvalidArgument,
-    /// Several accounts hold a ticket for this title and Arcane has not recorded
-    /// which one is signed in.
+    /// Several cached accounts and none recorded as signed in.
     AmbiguousSession,
-    /// A client accessor was used before a successful init (C ABI only).
+    /// C ABI only.
     NotInitialized,
-    /// Save slot name is empty, oversized, or not strict kebab-case.
+    /// Not kebab-case, empty or too long.
     SlotInvalid,
-    /// Save slot payload exceeds the maximum allowed size (32 MiB).
+    /// Over 32 MiB.
     SlotTooLarge,
-    /// The game has reached the maximum number of save slots (8).
+    /// Over 8 slots.
     TooManySlots,
-    /// Cloud saves are currently offline or disabled; local slots still work.
+    /// Save calls are disabled by ARCANE_OFFLINE_ONLY.
     Offline,
-    /// Local and cloud saves diverged and need resolution in the launcher.
+    /// Resolve in the launcher.
     Conflict,
-    /// Cloud save storage quota or device limit was exceeded.
+    /// Cloud storage or device limit.
     Quota,
-    /// Filesystem / path failure.
     Internal,
 }
 
 impl ErrorCode {
-    /// Stable wire string. This is the public contract — never change these.
+    /// Stable wire string: public contract, never change.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::TicketMissing => "ticket_missing",
@@ -143,6 +109,7 @@ impl fmt::Display for ErrorCode {
     }
 }
 
+/// Result of a successful ownership check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnershipStatus {
     Owned,
@@ -164,10 +131,7 @@ impl fmt::Display for OwnershipStatus {
     }
 }
 
-/// A single SDK failure.
-///
-/// Match on [`SdkError::code`] — it is the stable contract. `message` is safe to
-/// show a player; `hint` and `context` are for the developer's logs.
+/// Match on [`SdkError::code`]; `message` is player-safe, `hint` and `context` are for logs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SdkError {
     code: ErrorCode,
@@ -188,52 +152,41 @@ impl SdkError {
         }
     }
 
-    /// Attach the developer-facing "what to do about it" line.
     #[must_use]
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
     }
 
-    /// Attach a named value that was compared, read, or resolved.
     #[must_use]
     pub fn with_context(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
         self.context.push((key.into(), value.to_string()));
         self
     }
 
-    /// Stable machine-readable code, e.g. `"not_owned"`.
+    /// Stable code, e.g. `"not_owned"`.
     pub fn code(&self) -> &'static str {
         self.code.as_str()
     }
 
-    /// Typed form of [`SdkError::code`], for exhaustive matching in Rust.
     pub fn error_code(&self) -> ErrorCode {
         self.code
     }
 
-    /// Player-facing explanation, without developer detail.
     pub fn message(&self) -> &str {
         &self.message
     }
 
-    /// Developer-facing next step, when one exists.
     pub fn hint(&self) -> Option<&str> {
         self.hint.as_deref()
     }
 
-    /// Named values involved in the failure (compared ids, resolved paths, ports).
     pub fn context(&self) -> &[(String, String)] {
         &self.context
     }
 
-    /// Whether retrying the same call could succeed once an external condition
-    /// changes (network comes back, Arcane opens, the player signs in) without
-    /// the developer changing any code.
-    ///
-    /// Always `false` for what a disconnected
-    /// [`ArcaneClient::init_drm_free`](crate::ArcaneClient::init_drm_free)
-    /// client answers: it never reconnects.
+    /// The same call may succeed later (network, Arcane or sign-in back).
+    /// Always `false` for a disconnected client.
     pub fn is_retryable(&self) -> bool {
         if self.permanent {
             return false;
@@ -250,7 +203,7 @@ impl SdkError {
         )
     }
 
-    /// Machine-readable rendering for engines that want to surface full detail.
+    /// `{code, message, hint, retryable, context}`.
     pub fn to_json(&self) -> String {
         let context: serde_json::Map<String, serde_json::Value> = self
             .context
@@ -267,12 +220,7 @@ impl SdkError {
         value.to_string()
     }
 
-    /// Whether this is the desktop app telling us *it* could not reach the
-    /// cloud — the one refresh failure the cached ticket is allowed to answer.
-    ///
-    /// Every other failure is a verdict, not a gap: `not_owned` and
-    /// `not_authenticated` are answers, and `arcane_unavailable` means the
-    /// desktop never spoke at all, which is not a state a game may start in.
+    /// Only this failure lets the cached ticket answer.
     pub(crate) fn is_cloud_unreachable(&self) -> bool {
         matches!(self.code, ErrorCode::NetworkRequired)
     }
@@ -313,9 +261,6 @@ impl SdkError {
         Self::new(ErrorCode::ArcaneUnavailable, message)
     }
 
-    /// What every online call answers on a client that
-    /// [`ArcaneClient::init_drm_free`](crate::ArcaneClient::init_drm_free)
-    /// left disconnected.
     pub(crate) fn disconnected(reason: &SdkError) -> Self {
         let mut error = Self::arcane_unavailable(
             "This game is running without Arcane, so online features are off.",
@@ -439,7 +384,6 @@ impl SdkError {
 }
 
 impl fmt::Display for SdkError {
-    /// `code: message — hint (key=value, key=value)`
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.code, self.message)?;
         if let Some(hint) = &self.hint {

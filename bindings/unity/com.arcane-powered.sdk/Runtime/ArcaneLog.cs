@@ -3,11 +3,6 @@ using System;
 
 namespace ArcanePowered
 {
-    /// <summary>
-    /// Where this package writes. Everything routes through here so the SDK
-    /// never logs twice, and so the pieces that parse SDK answers stay free of
-    /// any engine reference.
-    /// </summary>
     internal static class ArcaneLog
     {
         internal static void Info(string message)

@@ -13,7 +13,9 @@ namespace
 	std::atomic<bool> bDrmFreeDeclared{false};
 
 	constexpr int32 ArcaneOk = 0;
+	constexpr int32 ArcaneErrNotInitialized = -1;
 	constexpr int32 ArcaneErrBufferTooSmall = -3;
+	constexpr int32 ArcaneErrUnavailable = -4;
 	constexpr int32 ArcaneErrNotFound = -5;
 	constexpr size_t MaxSaveSlotBytes = 32 * 1024 * 1024;
 	constexpr int32 LobbySingleShotBufferSize = 512 * 1024;
@@ -30,7 +32,7 @@ namespace
 		return FString(Conv.Length(), Conv.Get());
 	}
 
-	bool ReadNativeJsonStringLocked(FArcanePoweredModule::FnGetStr Fn, FString& OutJson, FArcaneError& OutError)
+	bool ReadNativeJsonStringLocked(FArcanePoweredModule::FnGetStr Fn, FString& OutJson, FArcaneError& OutError, int32* OutRc = nullptr)
 	{
 		if (Fn == nullptr)
 		{
@@ -47,6 +49,11 @@ namespace
 		{
 			Buffer.SetNumZeroed(FMath::Min(Buffer.Num() * 2, MaxDynamicBufferSize));
 			Rc = Fn(Buffer.GetData(), static_cast<size_t>(Buffer.Num()));
+		}
+
+		if (OutRc != nullptr)
+		{
+			*OutRc = Rc;
 		}
 
 		if (Rc >= 0)
@@ -430,19 +437,41 @@ FArcaneError UArcaneSubsystem::GetDisconnectedReason() const
 	FArcaneError Err = FArcaneError::Ok();
 	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
-		if (Mod.ArcaneIsInitialized() != 1)
+		const auto SetNotInitialized = [&Err]()
 		{
 			Err.Code = EArcaneErrorCode::NotInitialized;
 			Err.CodeName = TEXT("not_initialized");
 			Err.Message = TEXT("The Arcane SDK client is not initialised.");
+		};
+		if (Mod.ArcaneIsInitialized() != 1)
+		{
+			SetNotInitialized();
 			return;
 		}
 		FString RawJson;
 		FArcaneError Ignored;
-		TSharedPtr<FJsonObject> Obj;
-		if (ReadNativeJsonStringLocked(Mod.ArcaneDisconnectedReasonJson, RawJson, Ignored) && ParseJsonObject(RawJson, Obj))
+		int32 Rc = ArcaneOk;
+		if (ReadNativeJsonStringLocked(Mod.ArcaneDisconnectedReasonJson, RawJson, Ignored, &Rc))
 		{
-			Err = ParseErrorObject(Obj);
+			TSharedPtr<FJsonObject> Obj;
+			if (ParseJsonObject(RawJson, Obj))
+			{
+				Err = ParseErrorObject(Obj);
+				return;
+			}
+			Err.Code = EArcaneErrorCode::Unknown;
+			Err.CodeName = TEXT("unknown");
+			Err.Message = RawJson;
+		}
+		else if (Rc == ArcaneErrNotInitialized)
+		{
+			SetNotInitialized();
+		}
+		else if (Rc != ArcaneErrUnavailable)
+		{
+			Err.Code = EArcaneErrorCode::Unknown;
+			Err.CodeName = TEXT("unknown");
+			Err.Message = FString::Printf(TEXT("Reading the disconnected reason failed (code %d)."), Rc);
 		}
 	});
 	return bRan ? Err : MakePluginMissingError();
@@ -546,8 +575,6 @@ void UArcaneSubsystem::SetGraphics(const FString& Resolution, const FString& Pre
 	});
 }
 
-// ── Achievements ────────────────────────────────────────────────────────────
-
 bool UArcaneSubsystem::ListAchievementsNative(TArray<FArcaneAchievement>& OutAchievements, FArcaneError& OutError)
 {
 	OutAchievements.Reset();
@@ -639,8 +666,6 @@ bool UArcaneSubsystem::IsAchievementUnlocked(const FString& Key) const
 	});
 	return bUnlocked;
 }
-
-// ── Cloud Saves ─────────────────────────────────────────────────────────────
 
 bool UArcaneSubsystem::ListSavesNative(TArray<FArcaneSaveSlot>& OutSlots, FArcaneError& OutError)
 {
@@ -815,8 +840,6 @@ bool UArcaneSubsystem::FlushSaves(FArcaneError& OutError)
 	return bOk;
 }
 
-// ── Friends ─────────────────────────────────────────────────────────────────
-
 bool UArcaneSubsystem::ListFriendsNative(TArray<FArcaneFriend>& OutFriends, FArcaneError& OutError)
 {
 	OutFriends.Reset();
@@ -883,8 +906,6 @@ bool UArcaneSubsystem::SendFriendRequest(const FString& UserId, FArcaneError& Ou
 	if (!bRan) { OutError = MakePluginMissingError(); return false; }
 	return bOk;
 }
-
-// ── P2P Lobbies ─────────────────────────────────────────────────────────────
 
 bool UArcaneSubsystem::ParseLobbyJson(const FString& JsonStr, FArcaneLobby& OutLobby)
 {
@@ -1243,8 +1264,6 @@ void UArcaneSubsystem::PumpLobbyEvents()
 		OnLobbyEvent.Broadcast(Ev);
 	}
 }
-
-// ── Coop Network ────────────────────────────────────────────────────────────
 
 static std::atomic<uint32> GNetGeneration{0};
 

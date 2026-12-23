@@ -1,5 +1,3 @@
-//! End-to-end loopback tests for the cloud saves Rust API and C ABI.
-
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -292,18 +290,15 @@ fn saves_round_trip_list_read_write_delete_status_flush() {
     let client = ArcaneClient::init().expect("init against mock loopback");
     let saves = client.saves();
 
-    // Missing slot returns Ok(None)
     assert_eq!(saves.read("slot-1").unwrap(), None);
     assert!(saves.list().unwrap().is_empty());
 
-    // Write + read + list
     let written = saves.write("slot-1", b"hello arcane saves").unwrap();
     assert_eq!(written.slot, "slot-1");
     assert_eq!(written.size_bytes, 18);
     assert_eq!(saves.read("slot-1").unwrap().as_deref(), Some(&b"hello arcane saves"[..]));
     assert_eq!(saves.list().unwrap().len(), 1);
 
-    // Status + flush
     let st = saves.status().unwrap();
     assert_eq!(st.status, SaveSyncState::Synced);
     assert!(st.cloud_enabled);
@@ -315,12 +310,11 @@ fn saves_round_trip_list_read_write_delete_status_flush() {
     assert!(flush.queued);
     assert_eq!(*server.flushed.lock().unwrap(), 1);
 
-    // Delete
     assert!(saves.delete("slot-1").unwrap());
     assert!(!saves.delete("slot-1").unwrap());
     assert_eq!(saves.read("slot-1").unwrap(), None);
 
-    // Verify 8-slot limit error mapping
+    // The 8-slot limit.
     for i in 1..=8 {
         saves.write(&format!("slot-{i}"), b"x").unwrap();
     }

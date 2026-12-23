@@ -56,4 +56,4 @@ These are separate from the two launch variables: they change where the SDK look
 | `ARCANE_OFFLINE_ONLY` | `1` or `true`: never contact or launch the Arcane desktop app. A missing or expired ticket surfaces directly instead of triggering a refresh, and the play session is disabled. |
 | `ARCANE_SESSION_TICK_MS` | Shorten the 60-second session heartbeat so a test does not have to wait for it. |
 
-`ARCANE_OFFLINE_ONLY` is the one to reach for when testing your error handling — it can only make a check fail earlier, never let one pass.
+`ARCANE_OFFLINE_ONLY` is the one to reach for when testing your error handling: it never asks the desktop app, so the cached ticket decides. Dev builds only (`dev-overrides`).

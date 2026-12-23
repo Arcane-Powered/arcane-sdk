@@ -6,11 +6,6 @@ using NUnit.Framework;
 
 namespace ArcanePowered.Tests
 {
-    /// <summary>
-    /// The marshalling layer, driven by a stand-in getter that behaves the way
-    /// the C ABI documents — so the growth loop is exercised without needing the
-    /// Arcane desktop app.
-    /// </summary>
     public sealed class ArcaneBufferTests
     {
         [Test]

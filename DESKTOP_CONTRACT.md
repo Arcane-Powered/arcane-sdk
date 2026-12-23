@@ -332,7 +332,7 @@ variable is set and a JSON content type on every POST; a refused token reads as
 | `ARCANE_SDK_TOKEN` | The per-launch secret sent as `Authorization: Bearer` on every loopback call (§6). *Set by the desktop; a game started by hand has none and cannot reach the game routes.* |
 | `ARCANE_DRM_ROOT` | Replaces `{app_data}/Arcane Powered/drm`. |
 | `ARCANE_SDK_PORT` | Replaces the loopback port `39284`. |
-| `ARCANE_OFFLINE_ONLY` | `1`/`true`: never contact or launch the desktop app. Can only make a check fail earlier, never let one pass. Also disables the session thread entirely. |
+| `ARCANE_OFFLINE_ONLY` | `1`/`true`: never contact or launch the desktop app, so the cached ticket decides. Dev builds only (`dev-overrides`). Also disables the session thread entirely. |
 | `ARCANE_SESSION_TICK_MS` | Replaces the 60 s session heartbeat period, so a test does not have to wait a minute. Does not change the FPS window schedule. |
 
 The last four are developer/QA overrides and must never be set by a shipped game.

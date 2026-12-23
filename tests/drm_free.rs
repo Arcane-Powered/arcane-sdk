@@ -1,5 +1,4 @@
-//! `init_drm_free`: a title sold without DRM starts with or without Arcane, and
-//! never opens the Arcane deep link.
+//! `init_drm_free`: a title sold without DRM.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -102,8 +101,6 @@ struct Env {
 }
 
 impl Env {
-    /// No Arcane variable at all, nothing listening, and an `xdg-open` that only
-    /// records that it was called.
     fn bare() -> Self {
         let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = TempDir::new().expect("temp dir");
@@ -148,7 +145,6 @@ impl Env {
         self.log.lock().unwrap().clone()
     }
 
-    /// A desktop app answering `health`, `refresh`, and `{}` to everything else.
     fn desktop(&self, health: &'static str, refresh: (&'static str, &'static str)) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
@@ -220,7 +216,6 @@ fn assert_offline<T: std::fmt::Debug>(result: Result<T, SdkError>) {
         .any(|(key, _)| key == "disconnected_reason"));
 }
 
-/// Start the client and check everything a disconnected one promises.
 fn disconnected(env: &Env, reason: &str, game_id: &str) -> ArcaneClient {
     let started = Instant::now();
     let mut client = ArcaneClient::init_drm_free();
@@ -360,7 +355,6 @@ fn init_still_refuses_what_init_drm_free_lets_through() {
     assert_eq!(ArcaneClient::init().expect_err("init").code(), "not_owned");
 }
 
-/// Waits out the whole launch timeout, about 25 seconds.
 #[cfg(target_os = "linux")]
 #[test]
 fn init_still_opens_the_deep_link_when_the_desktop_is_absent() {

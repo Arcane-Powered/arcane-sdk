@@ -140,14 +140,12 @@ FString FArcanePoweredModule::ResolveNativeLibraryPath() const
 	return FString();
 #endif
 
-	// 1. Staged next to the packaged game executable.
 	const FString NextToBinary = FPaths::Combine(FPlatformProcess::BaseDir(), FileName);
 	if (FPaths::FileExists(NextToBinary))
 	{
 		return NextToBinary;
 	}
 
-	// 2. Inside the plugin's ThirdParty binaries folder (Editor / source builds).
 	if (const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ArcanePowered")))
 	{
 		return FPaths::Combine(

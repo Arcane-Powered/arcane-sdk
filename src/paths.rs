@@ -1,18 +1,4 @@
-//! DRM data root layout, session lookup, and ticket resolution.
-//!
-//! ```text
-//! {app_data}/Arcane Powered/drm/
-//! ├── jwks.json
-//! ├── session.json                     written by Arcane desktop on sign-in/out
-//! ├── device/{user_id}.json            written by Arcane desktop on sign-in/refresh
-//! ├── flags/{game_id}.json
-//! └── tickets/{user_id}/{game_id}.ticket
-//! ```
-//!
-//! Arcane Powered names the account it launched the game for in
-//! [`USER_ID_ENV`]; `session.json` is the offline fallback that lets the SDK
-//! pick *this* account's ticket instead of whichever one happens to be on disk
-//! first. See [`resolve_ticket`].
+//! DRM data root, session lookup and ticket resolution.
 
 use std::env;
 use std::fs;
@@ -23,21 +9,16 @@ use serde::Deserialize;
 use crate::device::CachedTicketFile;
 use crate::error::SdkError;
 
-/// Overrides the DRM data root. Intended for tests and QA — a game should never
-/// set it.
+/// Tests and QA only.
 pub(crate) const DRM_ROOT_ENV: &str = "ARCANE_DRM_ROOT";
 
-/// The game id Arcane Powered puts on the game process at launch.
 pub(crate) const GAME_ID_ENV: &str = "ARCANE_GAME_ID";
 
-/// The signed-in account Arcane Powered puts on the game process at launch.
 pub(crate) const USER_ID_ENV: &str = "ARCANE_USER_ID";
 
-/// Longest account id the SDK will accept from anywhere.
 const MAX_USER_ID_LEN: usize = 256;
 
-/// Account ids name directories, so anything outside this charset is refused
-/// before it can reach a path. The rule matches the cloud's own id shape.
+/// Ids name directories: this charset blocks path traversal.
 fn account_id_ok(user_id: &str) -> bool {
     !user_id.is_empty()
         && user_id.len() <= MAX_USER_ID_LEN
@@ -46,10 +27,6 @@ fn account_id_ok(user_id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// The game id of the title this process was launched for.
-///
-/// Arcane Powered sets it; a developer running the game by hand sets it
-/// themselves. There is no other source: a game passes nothing to `init`.
 pub(crate) fn launch_game_id() -> Result<String, SdkError> {
     let raw = env::var(GAME_ID_ENV).unwrap_or_default();
     let game_id = raw.trim();
@@ -67,10 +44,7 @@ pub(crate) fn launch_game_id() -> Result<String, SdkError> {
     Ok(game_id.to_string())
 }
 
-/// The account Arcane Powered launched the game for, when it named one.
-///
-/// This only selects which ticket file to read. It is a hint, never proof, so a
-/// malformed value is ignored rather than reported.
+/// Only selects a ticket file, never proof: a malformed value is ignored.
 pub(crate) fn launch_user_id() -> Option<String> {
     let raw = env::var(USER_ID_ENV).ok()?;
     let user_id = raw.trim();
@@ -93,11 +67,6 @@ pub(crate) fn drm_data_root() -> Result<PathBuf, SdkError> {
     Ok(base.join("Arcane Powered").join("drm"))
 }
 
-/// Where the desktop publishes the fingerprint pre-images for one account.
-///
-/// `user_id` reaches this from a ticket file, which is *content* — validate it
-/// here rather than trusting it, so a crafted file cannot walk out of the DRM
-/// root.
 pub(crate) fn device_file_path(user_id: &str) -> Result<PathBuf, SdkError> {
     if !account_id_ok(user_id) {
         return Err(SdkError::device_mismatch(
@@ -142,13 +111,11 @@ struct SessionFile {
     user_id: Option<String>,
 }
 
-/// Who Arcane desktop last recorded as signed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SessionState {
     SignedIn(String),
-    /// `session.json` exists and explicitly records no account.
     SignedOut,
-    /// No `session.json` — an Arcane build that predates it, or a fresh install.
+    /// No usable `session.json`.
     Unknown,
 }
 
@@ -177,11 +144,7 @@ pub(crate) fn load_session() -> SessionState {
     }
 }
 
-/// A ticket file, where it came from, and whose it is.
-///
-/// `account` is the account the *lookup* settled on — the env hint, the session
-/// file, or the directory the scan found it in. It is deliberately not the
-/// `user_id` inside the file, which is content and could say anything.
+/// `account` comes from the lookup, never from the file's content.
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedTicket {
     pub file: CachedTicketFile,
@@ -207,19 +170,8 @@ fn read_ticket_at(path: &Path, account: &str) -> Result<ResolvedTicket, SdkError
     })
 }
 
-/// Find the ticket belonging to the **currently signed-in** account.
-///
-/// Resolution order:
-/// 1. `ARCANE_USER_ID` names the account Arcane Powered launched the game for →
-///    read exactly `tickets/{user_id}/{game_id}.ticket`. No fallback.
-/// 2. `session.json` names a user → the same lookup for that account.
-///    No fallback either: another account's ticket must never satisfy this one.
-/// 3. `session.json` records a signed-out state → `not_authenticated`.
-/// 4. No `session.json` (older Arcane desktop) → scan `tickets/*/`. Exactly one
-///    match is used; several matches are `ambiguous_session` rather than a guess.
-///
-/// The variable only selects the file. The ticket inside it is verified exactly
-/// as any other, so naming an account proves nothing on its own.
+/// Order: `ARCANE_USER_ID`, then `session.json`, then a scan only if there is no session.
+/// No fallback from a named account: another account's ticket must never satisfy it.
 pub(crate) fn resolve_ticket(game_id: &str) -> Result<ResolvedTicket, SdkError> {
     if let Some(user_id) = launch_user_id() {
         return ticket_of_account(&user_id, game_id, Some(USER_ID_ENV));
@@ -266,7 +218,7 @@ fn ticket_of_account(
     read_ticket_at(&path, user_id)
 }
 
-/// Compatibility path for Arcane desktop builds that do not write `session.json`.
+/// For desktop builds that do not write `session.json`.
 fn resolve_ticket_by_scan(game_id: &str) -> Result<ResolvedTicket, SdkError> {
     let root = tickets_root()?;
     if !root.exists() {
@@ -284,8 +236,6 @@ fn resolve_ticket_by_scan(game_id: &str) -> Result<ResolvedTicket, SdkError> {
             .with_context("tickets_root", root.display())
     })?;
 
-    // The directory name *is* the account id — that is what the scan learns, and
-    // what the fingerprint lookup needs.
     let mut matches: Vec<(PathBuf, String)> = Vec::new();
     for entry in entries.flatten() {
         let account = entry.file_name().to_string_lossy().into_owned();

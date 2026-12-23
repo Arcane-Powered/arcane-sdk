@@ -1,8 +1,4 @@
-//! The desktop loopback path, against a stub HTTP server on `ARCANE_SDK_PORT`.
-//!
-//! Ownership tests write no ticket, so `init` always falls through to the
-//! refresh branch — which is exactly the path under test. Session tests drive
-//! the `arcane-session` thread with a short `ARCANE_SESSION_TICK_MS`.
+//! The desktop loopback path, against a stub server.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -33,7 +29,7 @@ const PUBLIC_X: &str = "wVJ8bVORd6tZyom0zAuxczVyf74tp5P6yqoWAYJPi8c";
 const PUBLIC_Y: &str = "IfH06XBmdcY2z4TD54ZlRq28WLRN0JKRxvpqfRnlk8M";
 const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// `ARCANE_GAME_ID`, `ARCANE_SDK_PORT` and `ARCANE_DRM_ROOT` are process-global.
+// These env vars are process-global.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn sign_drm_off_jwt(user_id: &str, game_id: &str) -> String {
@@ -120,7 +116,6 @@ struct Stub {
 }
 
 impl Stub {
-    /// Serve `health` on `GET /v1/health` and `refresh` on everything else.
     fn start(health: Reply, refresh: Reply) -> Self {
         Self::start_with(move |request| {
             if request.line.contains("/v1/health") {
@@ -217,7 +212,6 @@ impl Drop for Stub {
     }
 }
 
-/// Read a NUL-terminated string a C ABI getter wrote.
 fn read_c_string(buf: &[c_char]) -> String {
     let bytes: Vec<u8> = buf
         .iter()
@@ -601,8 +595,6 @@ fn shutdown_ends_the_session_with_the_cumulative_seconds() {
     );
 }
 
-/// A launch always re-mints. The cached ticket is not a shortcut past the
-/// desktop app — it is the offline fallback, and the desktop is reachable here.
 #[test]
 fn a_cached_ticket_does_not_spare_the_desktop_a_refresh_at_launch() {
     let stub = Stub::start_with(|request| {
@@ -640,8 +632,6 @@ fn a_cached_ticket_does_not_spare_the_desktop_a_refresh_at_launch() {
     await_active(&client);
 }
 
-/// The offline case, and the only one the cache answers: the desktop is up and
-/// says it cannot reach the cloud.
 #[test]
 fn an_offline_desktop_falls_back_to_the_cached_ticket() {
     let stub = Stub::start_with(|request| {
@@ -667,7 +657,6 @@ fn an_offline_desktop_falls_back_to_the_cached_ticket() {
     assert_eq!(client.user_id(), Some("user-a"));
 }
 
-/// `not_owned` is an answer, not a gap. A cached ticket must not paper over it.
 #[test]
 fn a_refused_refresh_is_not_rescued_by_the_cache() {
     let stub = Stub::start_with(|request| {
@@ -713,7 +702,6 @@ const ACHIEVEMENTS: Reply = Reply {
     ]}"#,
 };
 
-/// Serve the achievement routes; everything else follows the ownership path.
 fn achievement_stub(unlock: Reply, list: Reply) -> Stub {
     Stub::start_with(move |request| {
         if request.line.contains("/v1/health") {
@@ -1026,7 +1014,6 @@ const FRIENDS: Reply = Reply {
     ],"stale":false}"#,
 };
 
-/// Serve `GET /v1/friends`; everything else follows the ownership path.
 fn friends_stub(friends: Reply) -> Stub {
     Stub::start_with(move |request| {
         if request.line.contains("/v1/health") {
@@ -1204,9 +1191,6 @@ fn two_list_calls_make_two_requests_because_the_sdk_caches_nothing() {
     );
 }
 
-/// A pseudo carrying every character class that has to survive JSON escaping on
-/// the way through the C buffer: a quote, a backslash, a newline, an escaped
-/// NUL, CJK and an emoji.
 const AWKWARD_PSEUDO: &str = "A\"B\\C\nD\u{0}E 日本語 🎮";
 
 const AWKWARD_FRIEND: Reply = Reply {
@@ -1255,7 +1239,7 @@ const NO_LAUNCH_CODE: Reply = Reply {
     body: r#"{"join_code":null}"#,
 };
 
-/// `udp://10.0.0.1:7777`, base64 — what the stub hands back as a payload.
+// `udp://10.0.0.1:7777`
 const HOST_PAYLOAD_B64: &str = "dWRwOi8vMTAuMC4wLjE6Nzc3Nw==";
 const HOST_PAYLOAD: &[u8] = b"udp://10.0.0.1:7777";
 
@@ -1269,8 +1253,6 @@ const LOBBY: Reply = Reply {
                          {"user_id":"user-b","pseudo":"Bo","payload":null}]}"#,
 };
 
-/// Lobby calls the game made, without the event polling the session thread does
-/// on its own once `p2p()` armed it.
 fn lobby_calls(stub: &Stub) -> Vec<Request> {
     stub.requests()
         .into_iter()
@@ -1280,8 +1262,6 @@ fn lobby_calls(stub: &Stub) -> Vec<Request> {
         .collect()
 }
 
-/// Serve every lobby route with `lobby`, and the polled routes with an empty
-/// answer so the session thread never disarms itself mid-test.
 fn lobby_stub(lobby: Reply) -> Stub {
     Stub::start_with(move |request| {
         if request.line.contains("/v1/health") {
@@ -1668,7 +1648,6 @@ fn friend_presence_is_live_once_subscribed_and_survives_a_desktop_restart() {
         if request.line.contains("/v1/health") {
             HEALTHY
         } else if request.line.contains("after=500") {
-            // The desktop app went away while the game was running.
             Reply {
                 status: "503 Service Unavailable",
                 body: r#"{"error":"unavailable","message":"restarting"}"#,
@@ -1802,7 +1781,6 @@ fn a_desktop_without_the_presence_route_retires_the_feed_silently() {
     assert!(client.friends().poll_events().is_empty());
 }
 
-/// Drain `poll_events` until `count` events have arrived, or give up.
 fn drain_events(client: &ArcaneClient, count: usize) -> Vec<LobbyEvent> {
     let deadline = Instant::now() + WAIT_TIMEOUT;
     let mut collected = Vec::new();
@@ -1881,7 +1859,7 @@ fn arming_wakes_the_session_thread_rather_than_waiting_out_its_tick() {
         stub.requests()
     );
 
-    // The default tick is 60 s and the thread is already asleep on it.
+    // The thread is already asleep on the default 60 s tick.
     client.p2p().poll_events();
     stub.wait_for("/lobbies/events", 1);
 }
@@ -1974,7 +1952,7 @@ fn the_c_abi_keeps_the_events_queued_when_the_buffer_is_too_small() {
 
     assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
 
-    // Exactly the size of an empty queue: `{"events":[]}` plus its NUL.
+    // `{"events":[]}` plus NUL.
     let mut tiny = [0 as c_char; 14];
     let empty = unsafe { ffi::arcane_sdk_lobby_events_json(tiny.as_mut_ptr(), tiny.len()) };
     assert_eq!(empty, 13, "the empty queue fits and reads as an empty list");
@@ -2071,7 +2049,7 @@ fn a_transport_failure_does_not_cache_the_launch_join_code_away() {
     });
     let client = ArcaneClient::init().expect("init");
 
-    // Point the SDK at a port nothing listens on, so the read fails outright.
+    // A port nothing listens on.
     let live_port = std::env::var("ARCANE_SDK_PORT").expect("port");
     let dead = TcpListener::bind("127.0.0.1:0").expect("bind");
     let dead_port = dead.local_addr().expect("addr").port();
@@ -2212,7 +2190,6 @@ fn a_dropped_answer_delivers_one_resync_the_game_can_act_on() {
         "a lobby the SDK already saw is not delivered again"
     );
 
-    // The game's answer to a resync: ask Arcane what the lobby looks like now.
     let lobby = client.p2p().get_lobby("lobby-1").expect("get");
     assert_eq!(lobby.lobby_id, "lobby-1");
 }

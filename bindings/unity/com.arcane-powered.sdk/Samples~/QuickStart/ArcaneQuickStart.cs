@@ -2,17 +2,7 @@
 using ArcanePowered;
 using UnityEngine;
 
-/// <summary>
-/// What a boot scene does with the SDK: read the ownership check that already
-/// ran, tell the player what to do when it failed, and get on with the game.
-/// </summary>
-/// <remarks>
-/// Nothing here calls <see cref="Arcane.Init()"/>: with the default settings the
-/// runtime has already done it before this scene loaded, which is why the result
-/// is waiting in <see cref="ArcaneRuntime.InitializationError"/>. Turn
-/// <c>Auto Initialize</c> off in <b>Project Settings ▸ Arcane Powered</b> if you
-/// would rather run the check yourself behind a splash screen.
-/// </remarks>
+/// <summary>The runtime already ran the ownership check; read <see cref="ArcaneRuntime.InitializationError"/>.</summary>
 public sealed class ArcaneQuickStart : MonoBehaviour
 {
     [SerializeField]
@@ -44,13 +34,10 @@ public sealed class ArcaneQuickStart : MonoBehaviour
 
         if (error == null)
         {
-            // Auto Initialize is off, so nothing has checked ownership yet.
             _status = "Not initialised yet — call Arcane.Init() when your boot flow is ready.";
             return;
         }
 
-        // The ownership check is the interesting failure: what the player should
-        // do about it depends entirely on which one it is.
         switch (error.Code)
         {
             case ArcaneErrorCode.NotOwned:
@@ -70,8 +57,7 @@ public sealed class ArcaneQuickStart : MonoBehaviour
                 break;
         }
 
-        // Retryable failures are the ones a player can fix without restarting:
-        // start the desktop app, sign in, reconnect. Offer the button.
+        // Retryable: the player can fix it without restarting.
         if (error.Retryable)
         {
             _status += "\n(retryable)";
@@ -116,17 +102,13 @@ public sealed class ArcaneQuickStart : MonoBehaviour
         GUILayout.EndArea();
     }
 
-    /// <summary>
-    /// Unlocking is idempotent, so the safe thing is to call it every time the
-    /// condition holds and never track whether you already did.
-    /// </summary>
+    // Idempotent: call it every time the condition holds.
     private async void UnlockAchievement()
     {
-        // One loopback call: off the main thread, so a slow desktop app cannot
-        // cost a frame.
+        // Off the main thread so it cannot cost a frame.
         bool unlocked = await Arcane.Achievements.UnlockAsync(achievementKey);
 
-        // …and back, because everything below touches the scene.
+        // Back on the main thread to touch the scene.
         Arcane.RunOnMainThread(() =>
         {
             _status = unlocked ? "Unlocked " + achievementKey : "Could not unlock: " + Arcane.LastError;

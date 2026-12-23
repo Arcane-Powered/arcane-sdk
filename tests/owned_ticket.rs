@@ -1,11 +1,4 @@
-//! The happy path, end to end: a real ES256 ticket, verified offline against a
-//! fingerprint the SDK derives itself.
-//!
-//! This is the path a launched game takes, and the one that broke when the SDK
-//! and the desktop app derived `device_hash` from different things — the SDK
-//! from a random local UUID, the desktop from the account key the backend signs
-//! into `dev`. Nothing here asserts against a value the SDK computed: the
-//! expected hash is derived independently, the way the desktop does it.
+//! A real ES256 ticket verified offline; expected hashes are derived independently of the SDK.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,8 +14,7 @@ const GAME_ID: &str = "28b53780-503f-4a27-a04e-19214d8e9f6b";
 const USER_ID: &str = "5015f926-d8cf-4085-ac59-77ef625f8fdb";
 const KID: &str = "test-signing-key";
 
-/// A throwaway P-256 key pair, fixed so the fixture is deterministic. It signs
-/// nothing outside this test.
+// Throwaway test key.
 const PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgSLMeeFfBzO3gTkgm
 MRRokxGE4otJKfAV1KkC/+VN0UChRANCAATBUnxtU5F3q1nKibTMC7FzNXJ/vi2n
@@ -31,7 +23,6 @@ k/rKqhYBgk+LxyHx9OlwZnXGNs+Ew+eGZUatvFi0TdCSkcb6an0Z5ZPD
 const PUBLIC_X: &str = "wVJ8bVORd6tZyom0zAuxczVyf74tp5P6yqoWAYJPi8c";
 const PUBLIC_Y: &str = "IfH06XBmdcY2z4TD54ZlRq28WLRN0JKRxvpqfRnlk8M";
 
-/// The account key's SPKI fingerprint, as the desktop publishes it.
 const ACCOUNT_KEY_FPR: &str = "8f14e45fea8f4b4a9c0a1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6";
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -79,7 +70,6 @@ impl Fixture {
         write_file(&self.root.join(relative), body);
     }
 
-    /// What the desktop app publishes so the SDK can rehash it.
     fn write_device(&self, fprs: &[&str]) {
         let fingerprints: Vec<_> = fprs
             .iter()
@@ -96,8 +86,6 @@ impl Fixture {
         self.write_ticket_claiming(json!(dev), dev, expires_in);
     }
 
-    /// `dev` is written verbatim, so a test can mint the list shape the backend
-    /// actually emits as well as the bare string older builds emitted.
     fn write_ticket_claiming(&self, dev: serde_json::Value, cached: &str, expires_in: i64) {
         self.write_ticket_with_access(dev, cached, expires_in, None);
     }
@@ -153,8 +141,7 @@ impl Drop for Fixture {
     }
 }
 
-/// `sha256(fingerprint)[..16]` — the desktop's derivation, spelled out here so
-/// the test is not just agreeing with the SDK's copy of it.
+// `sha256(fingerprint)[..16]`, the desktop's derivation, not the SDK's copy.
 fn device_hash_of(fpr_hex: &str) -> String {
     let bytes = hex::decode(fpr_hex).expect("hex fingerprint");
     assert_eq!(bytes.len(), 32);
@@ -193,8 +180,6 @@ fn a_signed_ticket_bound_to_the_published_fingerprint_resolves_as_owned() {
     assert!(client.ticket_expires_at().expect("expiry") > now_unix());
 }
 
-/// The exact production failure: the fingerprint on disk is not the one the
-/// ticket was minted for, so `dev` matches nothing this machine can present.
 #[test]
 fn a_ticket_carrying_acc_trial_reports_a_free_period_copy() {
     let fixture = Fixture::new();
@@ -229,9 +214,6 @@ fn a_ticket_minted_for_another_fingerprint_is_a_device_mismatch() {
     assert_eq!(err.code(), "device_mismatch");
 }
 
-/// The signature is checked before the device is: a ticket whose `dev` names a
-/// fingerprint we do hold must still be rejected when it was not signed by the
-/// key in the JWKS.
 #[test]
 fn a_forged_signature_is_rejected_even_with_the_right_fingerprint() {
     let fixture = Fixture::new();
@@ -239,7 +221,7 @@ fn a_forged_signature_is_rejected_even_with_the_right_fingerprint() {
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
     fixture.write_ticket(&expected, 3600);
 
-    // Swap the JWKS for an unrelated key, leaving the ticket untouched.
+    // Unrelated key, same ticket.
     fixture.write(
         "jwks.json",
         &json!({
@@ -269,16 +251,13 @@ fn an_expired_ticket_is_reported_as_expired_not_as_a_mismatch() {
     assert!(err.is_retryable());
 }
 
-/// The shape the backend actually mints: `dev` is a list of every fingerprint
-/// the account could present. A build that only read a bare string rejected
-/// every one of these before it could compare anything.
 #[test]
 fn a_dev_claim_that_is_a_list_is_matched_member_by_member() {
     let fixture = Fixture::new();
     let ours = device_hash_of(ACCOUNT_KEY_FPR);
     let theirs = device_hash_of("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20");
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
-    // Ours is not first: the match must not depend on the order of the claim.
+    // Ours is not first on purpose.
     fixture.write_ticket_claiming(json!([theirs, ours]), &ours, 3600);
 
     let client = ArcaneClient::init().expect("one of the claimed fingerprints is ours");
@@ -291,8 +270,6 @@ fn a_dev_claim_that_is_a_list_is_matched_member_by_member() {
     );
 }
 
-/// A list that names only other machines is still a mismatch — accepting a list
-/// must not mean accepting any list.
 #[test]
 fn a_list_naming_only_other_fingerprints_is_still_a_mismatch() {
     let fixture = Fixture::new();
@@ -306,7 +283,6 @@ fn a_list_naming_only_other_fingerprints_is_still_a_mismatch() {
     assert_eq!(err.code(), "device_mismatch");
 }
 
-/// An empty list claims nothing, so it can satisfy nothing.
 #[test]
 fn an_empty_dev_claim_is_a_mismatch_rather_than_a_free_pass() {
     let fixture = Fixture::new();
@@ -318,8 +294,6 @@ fn an_empty_dev_claim_is_a_mismatch_rather_than_a_free_pass() {
     assert_eq!(err.code(), "device_mismatch");
 }
 
-/// The bare-string shape older backends emitted still verifies, so a ticket
-/// already cached on a player's disk is not invalidated by this change.
 #[test]
 fn the_legacy_string_dev_claim_still_verifies() {
     let fixture = Fixture::new();

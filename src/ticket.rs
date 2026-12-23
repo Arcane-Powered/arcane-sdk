@@ -16,8 +16,6 @@ const AUD: &str = "arcane-game-sdk";
 const CLOCK_SKEW_SECS: i64 = 300;
 const PINNED_JWKS_JSON: Option<&str> = option_env!("ARCANE_PINNED_DRM_JWKS_JSON");
 
-/// The `dev` claim: one fingerprint, or every fingerprint the account could
-/// present when the ticket was minted.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum DevClaim {
@@ -66,8 +64,6 @@ pub(crate) struct VerifiedTicket {
     pub device_hash: String,
 }
 
-/// Everything a successful offline check learned — the client keeps this in memory
-/// so callers never re-derive it.
 #[derive(Debug, Clone)]
 pub(crate) struct OwnershipCheck {
     pub status: OwnershipStatus,
@@ -304,7 +300,6 @@ fn check_clock_rollback(file: &CachedTicketFile) -> Result<(), SdkError> {
     Ok(())
 }
 
-/// Verify the cached ticket for `game_id` without touching the network.
 pub(crate) fn check_ownership_offline(
     game_id: &str,
     allow_unreadable_mid: bool,

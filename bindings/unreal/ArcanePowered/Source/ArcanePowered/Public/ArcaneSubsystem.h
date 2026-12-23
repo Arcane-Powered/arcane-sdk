@@ -11,15 +11,7 @@
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FArcaneLobbyEventDelegate, const FArcaneLobbyEvent&, Event);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FArcaneNetMessageDelegate, const FArcaneNetMessage&, Message);
 
-/**
- * GameInstance subsystem wrapping the Arcane Powered native SDK.
- *
- * Initializes the SDK on game startup, counts frames and pumps lobby/net
- * events on tick, and shuts down cleanly on quit / PIE exit.
- *
- * Blocking loopback calls have async Blueprint twins in ArcaneAsyncActions.h
- * so Blueprints never stall the game thread.
- */
+/** Blocking calls stall the game thread; ArcaneAsyncActions.h has async nodes for some of them. */
 UCLASS()
 class ARCANEPOWERED_API UArcaneSubsystem : public UGameInstanceSubsystem
 {
@@ -29,41 +21,26 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 
-	// ── Delegates ───────────────────────────────────────────────────────────
-
 	UPROPERTY(BlueprintAssignable, Category = "Arcane|Lobbies")
 	FArcaneLobbyEventDelegate OnLobbyEvent;
 
 	UPROPERTY(BlueprintAssignable, Category = "Arcane|Net")
 	FArcaneNetMessageDelegate OnNetMessage;
 
-	// ── Lifecycle & Ownership ───────────────────────────────────────────────
-
 	UFUNCTION(BlueprintCallable, Category = "Arcane")
 	bool TryInitialize(FArcaneError& OutError);
 
 	/**
-	 * Only for a title whose DRM is off in the Arcane portal: a game that calls
-	 * this runs for anyone, owner or not. With Arcane there it behaves as
-	 * TryInitialize; without it the client is disconnected, GetDisconnectedReason
-	 * says why. Refreshing ownership, every achievement, friend, lobby and save
-	 * call, and opening the coop network fail with ArcaneUnavailable. A coop
-	 * network send answers lobby_closed, the launch join code is empty, and
-	 * malformed arguments keep their own error. Returns false only when the native library is missing
-	 * or the SDK itself failed.
+	 * Anyone can run a game that calls this: only for titles with DRM off in the portal.
+	 * Without Arcane: succeeds; achievement, friend, lobby, save calls and OpenNet fail (ArcaneUnavailable).
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Arcane")
 	bool TryInitializeDrmFree(FArcaneError& OutError);
 
-	/**
-	 * Declare that this title is sold without DRM, so the subsystem starts with
-	 * TryInitializeDrmFree. Call it from C++ before the game instance initializes
-	 * its subsystems, for example in UGameInstance::Init before Super::Init().
-	 * It is code and not a config value, so no file can turn DRM off.
-	 */
+	/** Makes startup use TryInitializeDrmFree (same warning). Call before Super::Init() in UGameInstance::Init. */
 	static void DeclareDrmFree();
 
-	/** Why the client is disconnected, or no error when it is connected. */
+	/** No error when connected. */
 	UFUNCTION(BlueprintPure, Category = "Arcane")
 	FArcaneError GetDisconnectedReason() const;
 
@@ -91,8 +68,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arcane")
 	void SetGraphics(const FString& Resolution, const FString& Preset);
 
-	// ── Achievements ────────────────────────────────────────────────────────
-
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Achievements")
 	bool ListAchievements(TArray<FArcaneAchievement>& OutAchievements, FArcaneError& OutError);
 
@@ -101,8 +76,6 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Arcane|Achievements")
 	bool IsAchievementUnlocked(const FString& Key) const;
-
-	// ── Cloud Saves (32 MiB max / 8 slots max) ──────────────────────────────
 
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Saves")
 	bool ListSaves(TArray<FArcaneSaveSlot>& OutSlots, FArcaneError& OutError);
@@ -113,6 +86,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Saves")
 	bool ReadSaveString(const FString& Slot, FString& OutText, bool& bOutFound, FArcaneError& OutError);
 
+	/** 32 MiB per slot, 8 slots. */
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Saves")
 	bool WriteSave(const FString& Slot, const TArray<uint8>& Data, FArcaneError& OutError);
 
@@ -128,20 +102,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Saves")
 	bool FlushSaves(FArcaneError& OutError);
 
-	// ── Friends ─────────────────────────────────────────────────────────────
-
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Friends")
 	bool ListFriends(TArray<FArcaneFriend>& OutFriends, FArcaneError& OutError);
 
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Friends")
 	bool SendFriendRequest(const FString& UserId, FArcaneError& OutError);
 
-	// ── P2P Lobbies ─────────────────────────────────────────────────────────
-
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Lobbies")
 	bool CreateLobby(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError);
 
-	/** Like CreateLobby, and says what happens when the host leaves. */
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Lobbies")
 	bool CreateLobbyWithHostLeave(int32 MaxPlayers, EArcaneLobbyVisibility Visibility, EArcaneHostLeave HostLeave, const FString& PayloadBase64, FArcaneLobby& OutLobby, FArcaneError& OutError);
 
@@ -166,8 +135,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Arcane|Lobbies")
 	FString GetLaunchJoinCode() const;
 
-	// ── Coop Network ────────────────────────────────────────────────────────
-
 	UFUNCTION(BlueprintCallable, Category = "Arcane|Net")
 	bool OpenNet(const FString& LobbyId, bool bAllowRelay, FArcaneError& OutError);
 
@@ -180,7 +147,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Arcane|Net")
 	bool IsNetOpen() const;
 
-	// Thread-safe static entry points for background async actions (no UObject access).
+	// Callable from any thread: no UObject access.
 	static bool UnlockAchievementNative(const FString& Key, FArcaneError& OutError);
 	static bool ListAchievementsNative(TArray<FArcaneAchievement>& OutAchievements, FArcaneError& OutError);
 	static bool WriteSaveStringNative(const FString& Slot, const FString& Text, FArcaneError& OutError);

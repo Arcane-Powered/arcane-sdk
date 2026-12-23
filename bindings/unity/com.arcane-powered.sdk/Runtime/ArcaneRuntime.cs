@@ -4,17 +4,7 @@ using UnityEngine;
 
 namespace ArcanePowered
 {
-    /// <summary>
-    /// The component that drives the SDK for you: it initialises before the
-    /// first scene, counts frames, drains the lobby queue, and shuts the session
-    /// down when the game quits.
-    /// </summary>
-    /// <remarks>
-    /// You never add this to a scene. It creates itself before the first scene
-    /// loads and survives every scene change; what it does is decided by
-    /// <see cref="ArcaneSettings"/>. Turn a job off there and do it yourself —
-    /// the static API is the same either way.
-    /// </remarks>
+    /// <summary>Created automatically, survives scene loads; do not add it to a scene. Configured by <see cref="ArcaneSettings"/>.</summary>
     [DisallowMultipleComponent]
     [AddComponentMenu("")]
     public sealed class ArcaneRuntime : MonoBehaviour
@@ -25,41 +15,18 @@ namespace ArcanePowered
         private string _reportedResolution;
         private string _reportedPreset;
 
-        /// <summary>Whether the runtime object exists and is pumping frames.</summary>
         public static bool IsRunning
         {
             get { return _instance != null; }
         }
 
-        /// <summary>
-        /// Whether the automatic <see cref="Arcane.Init()"/> has run. It is
-        /// <see langword="false"/> when
-        /// <see cref="ArcaneSettings.AutoInitialize"/> is off — the game owns the
-        /// lifecycle then.
-        /// </summary>
+        /// <summary>False when <see cref="ArcaneSettings.AutoInitialize"/> is off.</summary>
         public static bool AutoInitializeRan { get; private set; }
 
-        /// <summary>
-        /// Why the automatic <see cref="Arcane.Init()"/> failed, or
-        /// <see langword="null"/> when it succeeded or never ran.
-        /// </summary>
-        /// <remarks>
-        /// Read this from the first scene — a <c>Start</c> in your boot
-        /// controller — to decide what to show a player who may not play:
-        /// <see cref="ArcaneErrorCode.NotOwned"/> sends them to the store,
-        /// <see cref="ArcaneErrorCode.ArcaneUnavailable"/> asks them to start
-        /// the Arcane desktop app.
-        /// </remarks>
+        /// <summary>Why auto-init failed, or null. Read it from your first scene.</summary>
         public static ArcaneError InitializationError { get; private set; }
 
-        /// <summary>
-        /// Create the runtime object if it does not exist yet.
-        /// </summary>
-        /// <remarks>
-        /// Only needed when <see cref="ArcaneSettings.AutoInitialize"/> is off
-        /// and you want frame counting and the lobby pump after initialising the
-        /// SDK yourself.
-        /// </remarks>
+        /// <summary>Returns the runtime, creating it if missing.</summary>
         public static ArcaneRuntime Ensure()
         {
             if (_instance != null)
@@ -76,8 +43,7 @@ namespace ArcanePowered
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Bootstrap()
         {
-            // Statics survive a domain reload in the Editor; the run they
-            // described does not.
+            // Statics survive between Editor runs when domain reload is off.
             AutoInitializeRan = false;
             InitializationError = null;
 
@@ -148,8 +114,6 @@ namespace ArcanePowered
                 Arcane.Lobbies.PumpEvents();
             }
 
-            // Costs nothing until a game both subscribes and handles the
-            // events, so it needs no setting of its own.
             Arcane.Friends.PumpEvents();
 
             if (settings.ReportGraphicsSettings)
@@ -177,14 +141,6 @@ namespace ArcanePowered
             Arcane.MainThreadPumpActive = false;
         }
 
-        /// <summary>
-        /// Tell the SDK what the player is running, so the FPS samples that
-        /// follow carry it.
-        /// </summary>
-        /// <remarks>
-        /// Only on a change: the call takes a short lock, and the value only
-        /// matters when it differs from the last one reported.
-        /// </remarks>
         private void ReportGraphicsIfChanged()
         {
             if (!Arcane.IsInitialized)

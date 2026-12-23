@@ -62,7 +62,6 @@ required-features = ["dev-overrides"]
 name = "ticket_resolution"
 required-features = ["dev-overrides"]
 
-# Cargo strips release builds by default, and the result has a misaligned string
-# table that recent macOS refuses to load ("mis-aligned LINKEDIT string pool").
+# Stripping breaks loading on recent macOS ("mis-aligned LINKEDIT string pool").
 [profile.release]
 strip = "none"

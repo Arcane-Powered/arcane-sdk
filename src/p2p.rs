@@ -1,30 +1,5 @@
-//! P2P lobbies: the meeting point, not the transport.
-//!
-//! Arcane hosts the **lobby** — a host, its members, a capacity, a join code —
-//! and carries an opaque `payload` for each member. Your game keeps its own
-//! netcode, or uses the coop network ([`crate::Net`]). When the host leaves, the
-//! lobby closes or passes to another member, as [`HostLeave`] says.
-//! What Arcane gives you is the part that is annoying to build yourself: a
-//! place for players to find each other — by friends, by code, or by
-//! [`P2p::search`] over the [`Visibility::Public`] lobbies of your game —
-//! invitations between friends, and "Join" from the launcher.
-//!
-//! ```no_run
-//! # use arcane_sdk::Visibility;
-//! # let client = arcane_sdk::ArcaneClient::init()?;
-//! # let my_endpoint = b"udp://203.0.113.7:7777";
-//! let lobby = client.p2p().create_lobby(4, Visibility::FriendsAndCode, my_endpoint)?;
-//! println!("join code: {:?}", lobby.join_code);
-//! # Ok::<(), arcane_sdk::SdkError>(())
-//! ```
-//!
-//! The `payload` is yours: a public address, a ticket from your own netcode,
-//! anything up to 4 KiB. Arcane transports it base64-encoded and never reads it.
-//!
-//! [`P2p::poll_events`] drains a queue the `arcane-session` thread fills. That
-//! polling is **armed by the first call to [`crate::ArcaneClient::p2p`]** and
-//! costs a game that never touches lobbies exactly nothing. From then on
-//! the thread polls every 5 seconds; heartbeats keep their own schedule.
+//! P2P lobbies: where players find each other, not the transport.
+//! Use your own netcode or [`crate::Net`]. See `documentation/concepts/lobbies.mdx`.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,78 +20,56 @@ use crate::session::SessionInner;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How often the session thread polls lobby events once armed. An invitation
-/// reaches players who are in no lobby yet, so it does not wait for one.
+// Invitations reach players in no lobby, so polling does not wait for one.
 pub(crate) const EVENT_POLL: Duration = Duration::from_secs(5);
 
-/// Longest `payload` the SDK will carry for one member, in bytes.
 pub const MAX_LOBBY_PAYLOAD_LEN: usize = 4096;
 
-/// Number of characters in a join code.
 pub const JOIN_CODE_LEN: usize = 6;
 
-/// Most key / value pairs a lobby carries in its metadata.
 pub const MAX_LOBBY_METADATA_PAIRS: usize = 16;
 
-/// Longest metadata key, in bytes: lowercase ASCII letters, digits and `_`.
+/// In bytes: lowercase ASCII, digits and `_`.
 pub const MAX_LOBBY_METADATA_KEY_LEN: usize = 32;
 
-/// Longest metadata value, in characters.
+/// In characters.
 pub const MAX_LOBBY_METADATA_VALUE_LEN: usize = 128;
 
-/// Largest lobby metadata set, in bytes of its JSON object.
+/// Size of the whole metadata JSON object, in bytes.
 pub const MAX_LOBBY_METADATA_BYTES: usize = 2048;
 
-/// Most lobbies one [`P2p::search`] returns.
 pub const MAX_LOBBY_SEARCH_RESULTS: u8 = 50;
 
 const MAX_ID_LEN: usize = 64;
 const MAX_QUEUED_EVENTS: usize = 256;
 const MAX_SEEN_EVENT_IDS: usize = 256;
 
-/// What [`MAX_LOBBY_PAYLOAD_LEN`] bytes take once base64-encoded, so an
-/// oversized answer is refused before it is decoded.
 const BASE64_LEN_LIMIT: usize = MAX_LOBBY_PAYLOAD_LEN.div_ceil(3) * 4;
 
-/// Who can join a lobby.
-///
-/// Only a [`Visibility::Public`] lobby is ever listed, and only to players who
-/// own the game; the others are reachable through the host's friends, through
-/// their join code, or both.
+/// Who can find and join a lobby.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Visibility {
-    /// The host's friends can see it in the launcher and join. No join code is
-    /// issued.
+    /// Host's friends only.
     Friends,
-    /// Only players who have the join code can join.
+    /// Join code only.
     Code,
-    /// Both: friends see it, and the code works for anyone who has it.
+    /// Friends, or anyone with the code.
     FriendsAndCode,
-    /// Anyone who owns the game finds it with [`P2p::search`] and joins it by
-    /// id; friends see it in the launcher too. The join code still goes to the
-    /// host and the members only.
+    /// Listed by [`P2p::search`] to owners of the game.
     Public,
 }
 
-/// What happens to a lobby when its host leaves, or when the host's play
-/// session ends.
-///
-/// Chosen once, at creation, in [`LobbyOptions::host_leave`]. Closing the lobby
-/// with [`P2p::close`] always ends it, whatever this says.
+/// What happens when the host leaves. [`P2p::close`] always ends the lobby.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HostLeave {
-    /// The lobby ends: every member gets [`LobbyEvent::LobbyClosed`]. The
-    /// default.
+    /// The lobby ends. Default.
     #[default]
     Close,
-    /// The longest-standing member still in the game becomes host. The members
-    /// get [`LobbyEvent::MemberLeft`] for the old host, then
-    /// [`LobbyEvent::HostChanged`]. With nobody left, the lobby closes.
+    /// The longest-standing member still in the game becomes host.
     Transfer,
 }
 
 impl HostLeave {
-    /// Stable wire string: `"close"`, `"transfer"`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Close => "close",
@@ -132,8 +85,7 @@ impl std::fmt::Display for HostLeave {
 }
 
 impl Visibility {
-    /// Stable wire string: `"friends"`, `"code"`, `"friends_and_code"`,
-    /// `"public"`.
+    /// The wire string, e.g. `"friends_and_code"`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Friends => "friends",
@@ -150,65 +102,45 @@ impl std::fmt::Display for Visibility {
     }
 }
 
-/// A lobby as Arcane knows it, right after a create or a join.
-///
-/// It is a snapshot, not a live view: members who arrive later come through
-/// [`P2p::poll_events`] as [`LobbyEvent::MemberJoined`].
+/// A snapshot; later changes arrive through [`P2p::poll_events`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lobby {
-    /// Arcane's id for the lobby — what [`P2p::invite`], [`P2p::leave`] and
-    /// [`P2p::close`] take.
     pub lobby_id: String,
-    /// The six-character code to show the player, when the lobby's
-    /// [`Visibility`] issues one. `None` for a friends-only lobby, and for a
-    /// member who is not the host.
+    /// May be `None`.
     pub join_code: Option<String>,
-    /// The Arcane account hosting the lobby.
     pub host_user_id: String,
-    /// The host's connection blob, decoded. This is what a joining player
-    /// connects to.
+    /// The blob a joining player connects to, decoded.
     pub host_payload: Vec<u8>,
-    /// Everyone in the lobby right now, host included.
+    /// Host included.
     pub members: Vec<LobbyMember>,
-    /// Capacity the host asked for.
     pub max_players: u8,
-    /// What the host says about the lobby — mode, map, region — and what
-    /// [`P2p::search`] filters on. Only the host changes it, with
-    /// [`P2p::set_metadata`].
+    /// Set by the host only; [`P2p::search`] filters on it.
     pub metadata: BTreeMap<String, String>,
-    /// What happens when the host leaves. [`HostLeave::Close`] when Arcane
-    /// does not say, which is what a desktop app that predates the setting
-    /// does.
+    /// `Close` when the desktop app does not say.
     pub host_leave: HostLeave,
 }
 
-/// What [`P2p::create`] opens.
+/// Options of [`P2p::create`].
 #[derive(Debug, Clone, Copy)]
 pub struct LobbyOptions<'a> {
-    /// Capacity, host included: 2 to 64.
+    /// 2 to 64, host included.
     pub max_players: u8,
-    /// Who can find and join it.
     pub visibility: Visibility,
-    /// The host's connection blob, at most [`MAX_LOBBY_PAYLOAD_LEN`] bytes.
+    /// At most [`MAX_LOBBY_PAYLOAD_LEN`] bytes.
     pub payload: &'a [u8],
-    /// At most [`MAX_LOBBY_METADATA_PAIRS`] pairs, searchable on a
-    /// [`Visibility::Public`] lobby.
+    /// Searchable on a [`Visibility::Public`] lobby.
     pub metadata: &'a [(&'a str, &'a str)],
-    /// What happens to the lobby when its host leaves. [`HostLeave::Close`]
-    /// by default.
     pub host_leave: HostLeave,
 }
 
-/// What [`P2p::search`] looks for among the open [`Visibility::Public`]
-/// lobbies of this game.
+/// Filters of [`P2p::search`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LobbyQuery {
-    /// Metadata a lobby must carry, every pair matched exactly.
+    /// Exact matches, all required.
     pub filters: Vec<(String, String)>,
-    /// Leave full lobbies out. On by default.
+    /// On by default.
     pub has_free_slot: bool,
-    /// How many lobbies to return, 1 to [`MAX_LOBBY_SEARCH_RESULTS`]. 20 by
-    /// default.
+    /// 1 to [`MAX_LOBBY_SEARCH_RESULTS`], 20 by default.
     pub limit: u8,
 }
 
@@ -222,85 +154,61 @@ impl Default for LobbyQuery {
     }
 }
 
-/// One lobby [`P2p::search`] found. Join it with [`P2p::join`] and its
-/// [`lobby_id`](LobbySummary::lobby_id).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LobbySummary {
     pub lobby_id: String,
     pub host_user_id: String,
     pub host_pseudo: String,
-    /// Players in it right now, host included.
     pub members: u8,
     pub max_players: u8,
     pub metadata: BTreeMap<String, String>,
-    /// Whether the host is a friend of this player. Friends' lobbies come
-    /// first.
+    /// Friends' lobbies are listed first.
     pub host_is_friend: bool,
 }
 
-/// One player in a lobby, with the blob they published.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LobbyMember {
-    /// Their Arcane account id.
     pub user_id: String,
-    /// Their display name on Arcane.
     pub pseudo: String,
-    /// Their connection blob, decoded — whatever their copy of the game passed
-    /// to [`P2p::create_lobby`] or [`P2p::join`].
+    /// Their connection blob, decoded.
     pub payload: Vec<u8>,
 }
 
-/// Something that happened in a lobby this player is in, or an invitation.
-///
-/// Delivered by [`P2p::poll_events`], oldest first, exactly once.
+/// Delivered once, oldest first, by [`P2p::poll_events`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LobbyEvent {
-    /// A friend invited this player to their lobby. Join it with
-    /// [`P2p::join`], or with [`P2p::join_by_code`] when a code came with it.
+    /// Join with [`P2p::join`], or [`P2p::join_by_code`] when a code came with it.
     Invite {
         lobby_id: String,
         join_code: Option<String>,
         from_user_id: String,
         pseudo: String,
     },
-    /// Somebody joined a lobby this player is in. `payload` is their
-    /// connection blob — connect to it.
+    /// `payload` is their connection blob.
     MemberJoined {
         lobby_id: String,
         user_id: String,
         pseudo: String,
         payload: Vec<u8>,
     },
-    /// Somebody left. When it was the host of a [`HostLeave::Transfer`]
-    /// lobby, a [`HostChanged`](LobbyEvent::HostChanged) follows.
+    /// Followed by [`HostChanged`](LobbyEvent::HostChanged) if the host of a `Transfer` lobby left.
     MemberLeft { lobby_id: String, user_id: String },
-    /// The lobby is over: the host closed it, or left or lost their play
-    /// session in a [`HostLeave::Close`] lobby, or left a
-    /// [`HostLeave::Transfer`] lobby with nobody behind. Open a new lobby.
+    /// The lobby is over.
     LobbyClosed { lobby_id: String },
-    /// The host left a [`HostLeave::Transfer`] lobby and `user_id` is the new
-    /// host — possibly this player. The old host's
-    /// [`MemberLeft`](LobbyEvent::MemberLeft) came first.
-    ///
-    /// The coop network ([`crate::Net`]) runs through the host, so it closes
-    /// with the reason `host_changed`: open it again on the same lobby. The
-    /// state of the match is the game's own business.
+    /// `user_id` (maybe this player) is the new host.
+    /// [`crate::Net`] closes with `host_changed`: open it again on the same lobby.
     HostChanged { lobby_id: String, user_id: String },
-    /// The host changed the lobby's metadata. `metadata` is the whole new
-    /// set, not a difference.
+    /// `metadata` is the whole new set.
     LobbyUpdated {
         lobby_id: String,
         metadata: BTreeMap<String, String>,
     },
-    /// Arcane dropped events before this client fetched them, so the queue has
-    /// a hole in it. Re-read the lobbies you are in with [`P2p::get_lobby`]
-    /// instead of trusting what the earlier events built up.
+    /// Events were lost: re-read your lobbies with [`P2p::get_lobby`].
     Resync,
 }
 
 impl LobbyEvent {
-    /// The lobby this event is about, or `None` for a
-    /// [`Resync`](LobbyEvent::Resync), which is about all of them.
+    /// `None` for [`Resync`](LobbyEvent::Resync).
     pub fn lobby_id(&self) -> Option<&str> {
         match self {
             Self::Invite { lobby_id, .. }
@@ -314,22 +222,18 @@ impl LobbyEvent {
     }
 }
 
-/// Whether the session thread is polling Arcane for lobby events.
+/// Whether lobby events are being polled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LobbyPollingState {
-    /// Nothing is polled: the game has never called `p2p()`, or the play
-    /// session itself is off (`ARCANE_OFFLINE_ONLY`, or nobody to attribute it
-    /// to), so no thread is running to poll with.
+    /// `p2p()` never called, or the play session is off.
     Off,
-    /// Armed: the session thread asks for events on every tick.
+    /// Polled every 5 seconds.
     Active,
-    /// The Arcane desktop app predates the lobby routes. Polling stopped and
-    /// will not restart for this client.
+    /// The desktop app does not support lobbies.
     Unavailable,
 }
 
 impl LobbyPollingState {
-    /// Stable wire string: `"off"`, `"active"`, `"unavailable"`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -354,8 +258,6 @@ struct Shared {
     seen: VecDeque<String>,
 }
 
-/// Everything the game and the `arcane-session` thread share about lobbies:
-/// the arming flag, the event queue and the cursor.
 #[derive(Debug)]
 pub(crate) struct P2pState {
     armed: AtomicBool,
@@ -380,8 +282,6 @@ impl P2pState {
         }
     }
 
-    /// Let the session thread be woken when arming or a lobby changes what it
-    /// should do next, instead of waiting out a sleep of up to a minute.
     pub(crate) fn set_waker(&self, waker: Weak<SessionInner>) {
         *self.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
     }
@@ -402,8 +302,6 @@ impl P2pState {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Start polling, unless a `feature_unavailable` already retired it for
-    /// this client.
     fn arm(&self) {
         if self.armed.load(Ordering::Relaxed) {
             return;
@@ -426,7 +324,6 @@ impl P2pState {
         self.lock().polling
     }
 
-    /// The poll period: 5 seconds, and never slower than the session tick.
     pub(crate) fn poll_period(&self, tick: Duration) -> Duration {
         EVENT_POLL.min(tick)
     }
@@ -436,10 +333,7 @@ impl P2pState {
         shared.events.drain(..).map(|(_, event)| event).collect()
     }
 
-    /// The queued events as C ABI JSON, and the sequence number of the last one
-    /// rendered — so the caller can drop exactly those, and only those, once
-    /// they are safely in the buffer. Every event carries a number that only
-    /// grows, so an event queued in between is never dropped unread.
+    // Returns the last sequence rendered so the caller drops only what it wrote.
     pub(crate) fn events_json(&self) -> (String, Option<u64>) {
         let shared = self.lock();
         let rendered = render_events(shared.events.iter().map(|(_, event)| event));
@@ -457,9 +351,6 @@ impl P2pState {
         }
     }
 
-    /// Queue what a poll returned. An event Arcane already sent — the cursor did
-    /// not advance, or the desktop app replayed it — is dropped rather than
-    /// delivered twice.
     fn ingest(&self, events: Vec<Incoming>, cursor: Option<String>) {
         let mut shared = self.lock();
         if let Some(cursor) = cursor.filter(|value| !value.is_empty()) {
@@ -484,7 +375,6 @@ impl P2pState {
         }
     }
 
-    /// Retire polling for good: the desktop app does not know the route.
     fn retire(&self) {
         let mut shared = self.lock();
         self.armed.store(false, Ordering::Relaxed);
@@ -492,11 +382,6 @@ impl P2pState {
     }
 }
 
-/// One round of event polling, called by the `arcane-session` thread.
-///
-/// Returns the failure to record on the session, if any. A
-/// `feature_unavailable` is not one: it retires polling silently and shows up
-/// as [`LobbyPollingState::Unavailable`] in the session snapshot instead.
 pub(crate) fn poll_once(game_id: &str, state: &P2pState) -> Option<SdkError> {
     let cursor = state.lock().cursor.clone();
     let response: WireEvents =
@@ -524,18 +409,13 @@ pub(crate) fn poll_once(game_id: &str, state: &P2pState) -> Option<SdkError> {
     None
 }
 
-/// One event as it arrived, with the id Arcane deduplicates on.
 #[derive(Debug)]
 struct Incoming {
     id: Option<String>,
     event: LobbyEvent,
 }
 
-/// The lobby accessor, borrowed from the client.
-///
-/// Build it with [`crate::ArcaneClient::p2p`]. Doing so is what arms lobby
-/// event polling on the session thread, so a game that never calls it pays
-/// nothing.
+/// Lobby calls, from [`crate::ArcaneClient::p2p`], which starts event polling.
 #[derive(Debug)]
 pub struct P2p<'a> {
     game_id: &'a str,
@@ -558,22 +438,12 @@ impl<'a> P2p<'a> {
         self
     }
 
-    /// Open a lobby with this player as its host.
-    ///
-    /// `payload` is your connection blob — up to [`MAX_LOBBY_PAYLOAD_LEN`]
-    /// opaque bytes that Arcane carries to whoever joins. `max_players`
-    /// includes the host.
-    ///
-    /// One synchronous loopback round trip. The returned [`Lobby`] carries the
-    /// [`join_code`](Lobby::join_code) to show the player when the visibility
-    /// issues one.
+    /// Opens a lobby hosted by this player. Blocking. `max_players` includes the host.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` when `payload` is longer than
-    /// [`MAX_LOBBY_PAYLOAD_LEN`] (raised before any call), `not_owned`,
-    /// `not_authenticated`, `network_required` (including under
-    /// `ARCANE_OFFLINE_ONLY`), `arcane_unavailable`, `feature_unavailable`.
+    /// `invalid_argument` (payload too long), `not_owned`, `not_authenticated`,
+    /// `network_required`, `arcane_unavailable`, `feature_unavailable`.
     pub fn create_lobby(
         &self,
         max_players: u8,
@@ -589,29 +459,11 @@ impl<'a> P2p<'a> {
         })
     }
 
-    /// Open a lobby with this player as its host, with metadata.
-    ///
-    /// The same call as [`P2p::create_lobby`], plus up to
-    /// [`MAX_LOBBY_METADATA_PAIRS`] key / value pairs that other players see in
-    /// [`P2p::search`] when the lobby is [`Visibility::Public`].
-    ///
-    /// ```no_run
-    /// # use arcane_sdk::{HostLeave, LobbyOptions, Visibility};
-    /// # let client = arcane_sdk::ArcaneClient::init()?;
-    /// let lobby = client.p2p().create(LobbyOptions {
-    ///     max_players: 4,
-    ///     visibility: Visibility::Public,
-    ///     payload: b"udp://203.0.113.7:7777",
-    ///     metadata: &[("mode", "coop"), ("map", "crypt")],
-    ///     host_leave: HostLeave::Transfer,
-    /// })?;
-    /// # Ok::<(), arcane_sdk::SdkError>(())
-    /// ```
+    /// [`P2p::create_lobby`] with metadata and a [`HostLeave`] choice. Blocking.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for an oversized payload or malformed metadata
-    /// (raised before any call), plus the codes of [`P2p::create_lobby`].
+    /// `invalid_argument` (payload or metadata), plus the codes of [`P2p::create_lobby`].
     pub fn create(&self, options: LobbyOptions<'_>) -> Result<Lobby, SdkError> {
         let encoded = encode_payload(options.payload)?;
         let metadata = metadata_arg(options.metadata.iter().copied())?;
@@ -630,18 +482,12 @@ impl<'a> P2p<'a> {
         map_lobby(wire)
     }
 
-    /// Join the lobby a six-character code points at.
-    ///
-    /// The code is uppercased before it is checked, so a player typing
-    /// `k7p3qx` is fine. `payload` is your own connection blob, published to
-    /// the members already there.
+    /// Joins by six-character code, any case. Blocking.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` when the code is not six characters of
-    /// `A–H J–N P–Z 2–9` or `payload` is too long (both raised before any
-    /// call), `lobby_not_found`, `lobby_full`, `lobby_closed`, plus the codes
-    /// of [`P2p::create_lobby`].
+    /// `invalid_argument`, `lobby_not_found`, `lobby_full`, `lobby_closed`,
+    /// plus the codes of [`P2p::create_lobby`].
     pub fn join_by_code(&self, join_code: &str, payload: &[u8]) -> Result<Lobby, SdkError> {
         let code = normalize_join_code(join_code)?;
         let encoded = encode_payload(payload)?;
@@ -658,15 +504,12 @@ impl<'a> P2p<'a> {
         map_lobby(wire)
     }
 
-    /// Join a lobby by id — what an [`LobbyEvent::Invite`] carries, and what
-    /// the launcher passes when a friend hits "Join".
+    /// Joins by id. Blocking.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for a malformed id or an oversized payload,
-    /// `not_friends` when the lobby is open to the host's friends only,
-    /// `lobby_not_found`, `lobby_full`, `lobby_closed`, plus the codes of
-    /// [`P2p::create_lobby`].
+    /// `invalid_argument`, `not_friends`, `lobby_not_found`, `lobby_full`, `lobby_closed`,
+    /// plus the codes of [`P2p::create_lobby`].
     pub fn join(&self, lobby_id: &str, payload: &[u8]) -> Result<Lobby, SdkError> {
         validate_id("lobby_id", lobby_id)?;
         let encoded = encode_payload(payload)?;
@@ -683,17 +526,12 @@ impl<'a> P2p<'a> {
         map_lobby(wire)
     }
 
-    /// Read a lobby as Arcane knows it right now.
-    ///
-    /// Use it after a [`LobbyEvent::Resync`], or whenever you would rather ask
-    /// than replay events. One synchronous loopback round trip; it does not
-    /// join or leave anything, so it never changes what this client is in.
+    /// Reads a lobby without joining it. Blocking.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for a malformed id (raised before any call),
-    /// `lobby_not_found`, `lobby_closed`, `not_friends`, plus the codes of
-    /// [`P2p::create_lobby`].
+    /// `invalid_argument`, `lobby_not_found`, `lobby_closed`, `not_friends`,
+    /// plus the codes of [`P2p::create_lobby`].
     pub fn get_lobby(&self, lobby_id: &str) -> Result<Lobby, SdkError> {
         validate_id("lobby_id", lobby_id)?;
         self.guard_offline("Reading a lobby")?;
@@ -705,16 +543,12 @@ impl<'a> P2p<'a> {
         map_lobby(wire)
     }
 
-    /// Replace the metadata of a lobby this player hosts.
-    ///
-    /// The members get a [`LobbyEvent::LobbyUpdated`] with the new set. Pass
-    /// the whole set every time: a key left out is removed.
+    /// Replaces the whole metadata set (host only): a key left out is removed. Blocking.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for a malformed id or metadata (raised before any
-    /// call), `not_host`, `lobby_not_found`, `lobby_closed`, plus the codes of
-    /// [`P2p::create_lobby`].
+    /// `invalid_argument`, `not_host`, `lobby_not_found`, `lobby_closed`,
+    /// plus the codes of [`P2p::create_lobby`].
     pub fn set_metadata(
         &self,
         lobby_id: &str,
@@ -735,31 +569,11 @@ impl<'a> P2p<'a> {
         map_lobby(wire)
     }
 
-    /// Find open [`Visibility::Public`] lobbies of this game.
-    ///
-    /// Friends' lobbies come first, then the newest. Lobbies whose host has
-    /// stopped playing are never listed. One synchronous loopback round trip;
-    /// the desktop app answers the same query from a 5-second cache, so call
-    /// it when a menu opens or every few seconds, never per frame.
-    ///
-    /// ```no_run
-    /// # use arcane_sdk::LobbyQuery;
-    /// # let client = arcane_sdk::ArcaneClient::init()?;
-    /// let found = client.p2p().search(&LobbyQuery {
-    ///     filters: vec![("mode".into(), "coop".into())],
-    ///     ..LobbyQuery::default()
-    /// })?;
-    /// if let Some(first) = found.first() {
-    ///     client.p2p().join(&first.lobby_id, b"udp://198.51.100.4:7777")?;
-    /// }
-    /// # Ok::<(), arcane_sdk::SdkError>(())
-    /// ```
+    /// Searches open public lobbies, friends' first. Blocking, cached 5 s: not for every frame.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for malformed filters or a limit out of range
-    /// (raised before any call), `rate_limited`, `not_owned`, plus the codes of
-    /// [`P2p::create_lobby`].
+    /// `invalid_argument`, `rate_limited`, `not_owned`, plus the codes of [`P2p::create_lobby`].
     pub fn search(&self, query: &LobbyQuery) -> Result<Vec<LobbySummary>, SdkError> {
         if query.limit == 0 || query.limit > MAX_LOBBY_SEARCH_RESULTS {
             return Err(
@@ -782,18 +596,13 @@ impl<'a> P2p<'a> {
         Ok(wire.lobbies.into_iter().filter_map(map_summary).collect())
     }
 
-    /// Invite one friend to a lobby.
-    ///
-    /// Arcane delivers it to their launcher: they get an
-    /// [`LobbyEvent::Invite`] if they are already playing this title, and the
-    /// code for their next launch otherwise
+    /// Invites one friend. Blocking. If not in the game, they get the code at next launch
     /// ([`P2p::launch_join_code`]).
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for a malformed id, `lobby_not_found`,
-    /// `lobby_closed`, `not_friends` when that account is not a friend, plus
-    /// the codes of [`P2p::create_lobby`].
+    /// `invalid_argument`, `lobby_not_found`, `lobby_closed`, `not_friends`,
+    /// plus the codes of [`P2p::create_lobby`].
     pub fn invite(&self, lobby_id: &str, to_user_id: &str) -> Result<(), SdkError> {
         validate_id("lobby_id", lobby_id)?;
         validate_id("to_user_id", to_user_id)?;
@@ -814,14 +623,11 @@ impl<'a> P2p<'a> {
         Ok(())
     }
 
-    /// Leave a lobby. For the host of a [`HostLeave::Close`] lobby this is the
-    /// same as [`P2p::close`] on Arcane's side; in a [`HostLeave::Transfer`]
-    /// lobby the longest-standing member becomes host instead.
+    /// Leaves a lobby; see [`HostLeave`] when the host leaves. Blocking.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for a malformed id, `lobby_not_found`, plus the
-    /// codes of [`P2p::create_lobby`].
+    /// `invalid_argument`, `lobby_not_found`, plus the codes of [`P2p::create_lobby`].
     pub fn leave(&self, lobby_id: &str) -> Result<(), SdkError> {
         validate_id("lobby_id", lobby_id)?;
         self.guard_offline("Leaving a lobby")?;
@@ -835,13 +641,11 @@ impl<'a> P2p<'a> {
         self.left(lobby_id, sent)
     }
 
-    /// Close a lobby this player hosts. Its members get a
-    /// [`LobbyEvent::LobbyClosed`].
+    /// Closes a lobby this player hosts. Blocking.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for a malformed id, `lobby_not_found`, plus the
-    /// codes of [`P2p::create_lobby`].
+    /// `invalid_argument`, `lobby_not_found`, plus the codes of [`P2p::create_lobby`].
     pub fn close(&self, lobby_id: &str) -> Result<(), SdkError> {
         validate_id("lobby_id", lobby_id)?;
         self.guard_offline("Closing a lobby")?;
@@ -852,24 +656,8 @@ impl<'a> P2p<'a> {
         self.left(lobby_id, sent)
     }
 
-    /// The join code this game was launched with, when the player started it
-    /// from a friend's "Join" in the launcher.
-    ///
-    /// Read from the Arcane desktop app on the **first** call and cached for
-    /// the client's lifetime — the desktop app clears it once it has been
-    /// served, so it belongs to this launch and no other. `None` when the game
-    /// was started normally, when the desktop app predates the route, and in
-    /// offline-only mode. Never fails.
-    ///
-    /// ```no_run
-    /// # let client = arcane_sdk::ArcaneClient::init()?;
-    /// # let my_endpoint = b"udp://203.0.113.7:7777";
-    /// if let Some(code) = client.p2p().launch_join_code() {
-    ///     let lobby = client.p2p().join_by_code(&code, my_endpoint)?;
-    ///     println!("connect to {} bytes", lobby.host_payload.len());
-    /// }
-    /// # Ok::<(), arcane_sdk::SdkError>(())
-    /// ```
+    /// The code of the lobby the player chose to "Join" from the launcher, if that started the game.
+    /// Blocks until the desktop app answers once, then cached: the code is served only once.
     pub fn launch_join_code(&self) -> Option<String> {
         let mut cached = self
             .state
@@ -890,9 +678,7 @@ impl<'a> P2p<'a> {
             Ok(context) => context
                 .join_code
                 .and_then(|code| normalize_join_code(&code).ok()),
-            // A desktop app that does not know the route has no code to hold,
-            // so that answer is final. A call that never got through is not an
-            // answer at all: leave the cache empty and let the next call ask.
+            // Only `FeatureUnavailable` is final: otherwise leave the cache empty and ask again.
             Err(call) => {
                 if call.into_sdk_error().error_code() != ErrorCode::FeatureUnavailable {
                     return None;
@@ -905,22 +691,7 @@ impl<'a> P2p<'a> {
         fetched
     }
 
-    /// Take everything the session thread has collected since the last call.
-    ///
-    /// Reads memory only — no I/O, no failure, no callback and no extra
-    /// thread. Once a second is plenty. Events come oldest first and are
-    /// delivered exactly once.
-    ///
-    /// ```no_run
-    /// # use arcane_sdk::LobbyEvent;
-    /// # let client = arcane_sdk::ArcaneClient::init()?;
-    /// for event in client.p2p().poll_events() {
-    ///     if let LobbyEvent::MemberJoined { payload, .. } = event {
-    ///         // connect_to(&payload)
-    ///     }
-    /// }
-    /// # Ok::<(), arcane_sdk::SdkError>(())
-    /// ```
+    /// Takes the events received since the last call, oldest first, once each. No I/O.
     pub fn poll_events(&self) -> Vec<LobbyEvent> {
         self.state.take_events()
     }
@@ -959,7 +730,6 @@ impl<'a> P2p<'a> {
     }
 }
 
-/// Reject an oversized payload before any network call, and encode the rest.
 pub(crate) fn encode_payload(payload: &[u8]) -> Result<String, SdkError> {
     if payload.len() > MAX_LOBBY_PAYLOAD_LEN {
         return Err(
@@ -983,8 +753,6 @@ fn is_metadata_key(key: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-/// Check metadata before any call, so a bad key is the game's own
-/// `invalid_argument` rather than a refusal from Arcane.
 pub(crate) fn metadata_arg<'k>(
     pairs: impl Iterator<Item = (&'k str, &'k str)>,
 ) -> Result<BTreeMap<String, String>, SdkError> {
@@ -1037,9 +805,6 @@ fn search_path(game_id: &str, query: &LobbyQuery, filters: &BTreeMap<String, Str
     path
 }
 
-/// Decode a base64 payload argument from the C ABI. `None` when it is not
-/// base64 at all — the caller reports a bad argument rather than sending bytes
-/// the game did not mean.
 pub(crate) fn decode_payload_arg(raw: &str) -> Option<Vec<u8>> {
     let raw = raw.trim();
     if raw.len() > BASE64_LEN_LIMIT {
@@ -1049,8 +814,7 @@ pub(crate) fn decode_payload_arg(raw: &str) -> Option<Vec<u8>> {
     (decoded.len() <= MAX_LOBBY_PAYLOAD_LEN).then_some(decoded)
 }
 
-/// Uppercase a join code and check it against the unambiguous alphabet the
-/// backend generates from — no `I`, `O`, `0` or `1` to mistype.
+// The alphabet has no `I`, `O`, `0` or `1`.
 pub(crate) fn normalize_join_code(join_code: &str) -> Result<String, SdkError> {
     let code = join_code.trim().to_ascii_uppercase();
     let malformed = SdkError::invalid_argument("That is not an Arcane join code.")
@@ -1073,7 +837,6 @@ pub(crate) fn normalize_join_code(join_code: &str) -> Result<String, SdkError> {
     Ok(code)
 }
 
-/// Reject an id that would not survive being interpolated into a loopback path.
 pub(crate) fn validate_id(field: &str, value: &str) -> Result<(), SdkError> {
     let malformed = |reason: &str| {
         SdkError::invalid_argument(format!("The {field} is {reason}."))
@@ -1164,8 +927,7 @@ struct WireMember {
     payload: Option<String>,
 }
 
-/// An id the SDK only ever compares or sends back. The contract makes it a
-/// string, but Arcane desktop apps up to December 2026 send a number.
+// Desktop apps up to December 2026 send this id as a number.
 fn opaque_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -1187,8 +949,6 @@ struct WireEvents {
     events: Vec<WireEvent>,
     #[serde(default, deserialize_with = "opaque_id")]
     cursor: Option<String>,
-    /// Set when the desktop app's ring buffer evicted events this client never
-    /// fetched.
     #[serde(default)]
     dropped: bool,
 }
@@ -1261,8 +1021,6 @@ fn map_lobby(wire: WireLobby) -> Result<Lobby, SdkError> {
     })
 }
 
-/// An absent or unknown setting reads as `close`, the behaviour of every
-/// desktop app that predates it.
 fn parse_host_leave(raw: Option<&str>) -> HostLeave {
     match raw {
         Some("transfer") => HostLeave::Transfer,
@@ -1270,11 +1028,9 @@ fn parse_host_leave(raw: Option<&str>) -> HostLeave {
     }
 }
 
-/// An event whose payload the desktop app mangled is still delivered — there is
-/// no caller to hand an error to on the session thread — with an empty payload.
 fn map_event(wire: WireEvent) -> Option<Incoming> {
     let lobby_id = wire.lobby_id;
-    // "Join" in the launcher while the game runs may only know the code.
+    // "Join" in the launcher may only know the code.
     let invite_by_code = wire.kind == "invite"
         && wire
             .join_code
@@ -1317,9 +1073,6 @@ fn map_event(wire: WireEvent) -> Option<Incoming> {
     Some(Incoming { id: wire.id, event })
 }
 
-/// The inbound half of the 4 KiB limit: Arcane carries at most that much, so an
-/// answer holding more is not a payload this SDK sent and is refused rather
-/// than kept in memory.
 fn decode_payload(encoded: Option<&str>, field: &str) -> Result<Vec<u8>, SdkError> {
     let Some(encoded) = encoded.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(Vec::new());
@@ -1354,8 +1107,6 @@ fn events_path(game_id: &str, cursor: Option<&str>) -> String {
     }
 }
 
-/// Percent-encode an opaque cursor so it survives the query string whatever the
-/// desktop app puts in it.
 fn encode_query(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.as_bytes() {
@@ -1369,8 +1120,7 @@ fn encode_query(value: &str) -> String {
     encoded
 }
 
-/// The C ABI rendering, in the field order the header and the docs promise —
-/// which `serde_json::json!` would not keep, as it sorts its keys.
+// Not `json!`: it sorts keys, and the header fixes their order.
 #[derive(Serialize)]
 struct JsonLobby<'a> {
     lobby_id: &'a str,

@@ -3,73 +3,54 @@ using ArcanePowered.Json;
 
 namespace ArcanePowered
 {
-    /// <summary>Whether the SDK is tracking this play session.</summary>
     public enum ArcaneTracking
     {
-        /// <summary>Neither reported nor measured — the player opted out, or nobody is signed in.</summary>
+        /// <summary>Not measured: no Arcane account, or ARCANE_OFFLINE_ONLY.</summary>
         Disabled = 0,
 
-        /// <summary>Measured locally, but the desktop app has not accepted the session yet.</summary>
+        /// <summary>Measured, not yet accepted by the desktop app.</summary>
         Pending,
 
-        /// <summary>Reported to Arcane once a minute, with FPS sampled in 30-second windows.</summary>
+        /// <summary>Reported once a minute; FPS in 30 s windows.</summary>
         Active,
     }
 
-    /// <summary>
-    /// Whether the session thread is polling Arcane for a feed of events —
-    /// lobbies, or friend presence.
-    /// </summary>
+    /// <summary>Whether events (lobby or friend) are polled.</summary>
     public enum ArcaneLobbyPolling
     {
-        /// <summary>Nothing is polled: nothing armed it, or the play session is off.</summary>
         Off = 0,
 
-        /// <summary>Armed — the session thread asks for events on every tick.</summary>
         Active,
 
-        /// <summary>The Arcane desktop app predates the route; polling will not restart.</summary>
+        /// <summary>Desktop app too old; polling will not restart.</summary>
         Unavailable,
     }
 
-    /// <summary>
-    /// A snapshot of the play session: how long this run has been measured, and
-    /// what the background thread is doing.
-    /// </summary>
     public sealed class ArcaneSessionInfo
     {
         private ArcaneSessionInfo()
         {
         }
 
-        /// <summary>Arcane's id for this run, once the desktop app has accepted it.</summary>
+        /// <summary>Null until the desktop app accepts the run.</summary>
         public string SessionId { get; private set; }
 
-        /// <summary>Whether playtime is being reported, measured only, or neither.</summary>
         public ArcaneTracking Tracking { get; private set; }
 
-        /// <summary>Seconds measured so far in this run.</summary>
         public long PlayedSeconds { get; private set; }
 
-        /// <summary>Whether an FPS sampling window is open right now.</summary>
         public bool FpsSampling { get; private set; }
 
-        /// <summary>How many FPS samples this run has produced.</summary>
         public int SamplesTaken { get; private set; }
 
-        /// <summary>The average of the last closed FPS window, or <see langword="null"/> before the first.</summary>
+        /// <summary>Null before the first window closes.</summary>
         public float? LastFpsAverage { get; private set; }
 
-        /// <summary>Whether lobby events are being polled.</summary>
         public ArcaneLobbyPolling LobbyEvents { get; private set; }
 
-        /// <summary>
-        /// The same, for friend presence — armed by
-        /// <see cref="ArcaneFriends.Subscribe"/>.
-        /// </summary>
+        /// <summary>Armed by <see cref="ArcaneFriends.Subscribe"/>.</summary>
         public ArcaneLobbyPolling FriendEvents { get; private set; }
 
-        /// <summary>The state a getter reports before a client exists.</summary>
         internal static ArcaneSessionInfo Empty()
         {
             return new ArcaneSessionInfo
@@ -80,7 +61,6 @@ namespace ArcanePowered
             };
         }
 
-        /// <summary>Parse the document <c>arcane_sdk_session_json</c> writes.</summary>
         internal static ArcaneSessionInfo FromJson(ArcaneJson root)
         {
             return new ArcaneSessionInfo

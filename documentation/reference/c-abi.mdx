@@ -197,7 +197,7 @@ No call ever unwinds into the engine: a panic inside the SDK is caught at the C 
 
 `arcane_sdk_ownership` returns `ARCANE_OWNERSHIP_OWNED` (`0`) or `ARCANE_OWNERSHIP_DRM_DISABLED` (`1`). Both mean *launch the game*.
 
-`arcane_sdk_saves_read` returns the byte count on success, `-5` (`ARCANE_ERR_NOT_FOUND`, with `*out_size` set to `0`) when the slot does not exist, and `-4` when an SDK error occurred. Treat `-4` as a failed read, never as an empty save: writing a fresh save after it can overwrite the player's existing one. The last-error state is shared by the whole process, so the return code alone tells the two cases apart.
+`arcane_sdk_saves_read` returns the byte count on success, `-5` (`ARCANE_ERR_NOT_FOUND`, with `*out_size` set to `0`) when the slot does not exist, and `-4` when an SDK error occurred. Treat `-4` as a failed read, never as an empty save: writing a fresh save after it can overwrite the player's existing one. The last error is kept per thread, so read it on the thread that made the call; the return code alone tells the two cases apart.
 
 Migration: before this version, a missing slot returned `-4` with an empty last error. It now returns `-5` (`ARCANE_ERR_NOT_FOUND`), and `-4` always means a failed read with an error set. Integrators who treated `-4` with an empty error as "no save" must switch to `-5`.
 

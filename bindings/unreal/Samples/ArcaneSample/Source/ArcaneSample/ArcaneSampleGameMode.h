@@ -6,20 +6,7 @@
 #include "ArcaneTypes.h"
 #include "ArcaneSampleGameMode.generated.h"
 
-/**
- * Interactive sample GameMode exercising every Arcane Powered SDK surface.
- *
- * Open the Unreal console (~) in PIE or a packaged build and run:
- *   ArcaneStatus
- *   ArcaneUnlock first-blood
- *   ArcaneSave slot-1 hello-world
- *   ArcaneLoad slot-1
- *   ArcaneListSaves
- *   ArcaneFlushSaves
- *   ArcaneFriends
- *   ArcaneCreateLobby 4
- *   ArcaneJoinLobby K7P3QX
- */
+/** Run the Arcane* commands from the console (~), starting with ArcaneStatus. */
 UCLASS()
 class ARCANESAMPLE_API AArcaneSampleGameMode : public AGameModeBase
 {

@@ -1,5 +1,4 @@
-//! A game started outside Arcane Powered: no `ARCANE_GAME_ID`, no desktop app.
-//! The SDK must fail fast, stay inert, and never crash or block the game.
+//! A game started outside Arcane: fail fast, stay inert.
 
 use std::net::TcpListener;
 use std::os::raw::c_char;
