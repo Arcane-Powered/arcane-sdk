@@ -85,7 +85,7 @@ public sealed class Boot : MonoBehaviour
 
 That last one matters in the Editor: the native library stays loaded from one run to the next, so a client left behind would keep a play session open for a game nobody is playing.
 
-Each job is a checkbox in **Project Settings ▸ Arcane Powered**. Turn one off and do it yourself — the static API is the same either way.
+Each automatic job except the ownership check is a checkbox in **Project Settings ▸ Arcane Powered**. Turn one off and do it yourself. The static API is the same either way. To run the ownership check yourself, do not declare a game.
 
 ## The API
 
@@ -220,7 +220,7 @@ There is nothing to do: Arcane adds a proof file to the install folder. Without 
 
 ## Samples and tests
 
-The package ships two samples, importable from the Package Manager: **Quick start** (boot, ownership, achievements) and **Lobbies** (host, invite, join, events). Its tests run in the Unity Test Runner under **EditMode**, over the documents the C ABI actually writes.
+The package ships two samples, importable from the Package Manager: **Quick start** (boot, ownership, achievements) and **Lobbies** (host, invite, join, events). Set `GameId` in the Quick start sample to your game id first. Its tests run in the Unity Test Runner under **EditMode**, over the documents the C ABI actually writes.
 
 ## Troubleshooting
 

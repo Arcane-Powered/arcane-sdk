@@ -89,8 +89,9 @@ that owns the title — see
   the native library outlives a play-mode run, so a client left behind would keep
   reporting playtime for a game nobody is playing.
 
-Each of those is a checkbox in **Project Settings ▸ Arcane Powered**. Turn one
-off and do it yourself; the static API is the same either way.
+Each automatic job except the ownership check is a checkbox in **Project
+Settings ▸ Arcane Powered**. Turn one off and do it yourself; the static API is
+the same either way. To run the ownership check yourself, do not declare a game.
 
 ## The API
 

@@ -52,12 +52,12 @@ fn candidates() -> Vec<PathBuf> {
     #[cfg(target_os = "linux")]
     let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
     #[cfg(target_os = "linux")]
-    let dirs = dirs.chain(
-        appimage
-            .as_deref()
-            .and_then(Path::parent)
-            .filter(|dir| !dir.as_os_str().is_empty()),
-    );
+    let dirs = dirs.chain(appimage.iter().flat_map(|path| {
+        path.ancestors()
+            .skip(1)
+            .take(1 + MAX_PARENTS)
+            .filter(|dir| !dir.as_os_str().is_empty())
+    }));
     dirs.map(|dir| dir.join(FILE_NAME)).collect()
 }
 

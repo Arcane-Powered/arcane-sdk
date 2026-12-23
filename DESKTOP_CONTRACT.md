@@ -267,8 +267,8 @@ Ticket file:
 
 The SDK reads `user_id` from this file to populate the client, so it should be
 filled even when `drm_enabled` is `false`. `game_id` stays in the layout for the
-desktop's own use; the SDK does not read it, since `ARCANE_GAME_ID` already says
-which title this is.
+desktop's own use; the SDK does not read it, since the game passes its id to
+`init`.
 
 `device_hash` is **not enforced**. It is unsigned, so it proves nothing the `dev`
 claim does not, and it may legitimately hold a fingerprint the account is not
@@ -297,6 +297,8 @@ install folder: plain text, one JWT.
 - Claims: `iss` `arcane-drm`, `aud` `arcane-drm-free`, `gid` the game id,
   `drm` `false`, `iat`. No `exp`, no `sub`.
 - The SDK looks in the folder of the running executable, then up to 6 parents.
+  For an AppImage it then looks in the AppImage file's folder, then up to 6
+  parents.
   The first valid file wins. A file over 16 KiB is ignored.
 - An invalid file is ignored. If `init` then fails, the error context carries
   `drm_free_proof` with the reason.

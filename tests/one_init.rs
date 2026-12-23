@@ -480,9 +480,17 @@ fn the_proof_is_found_beside_the_appimage() {
     std::env::set_var("APPIMAGE", env.dir.path().join("Game.AppImage"));
 
     let client = ArcaneClient::init(GAME_ID);
-    std::env::remove_var("APPIMAGE");
 
     assert!(client.expect("proof beside the AppImage").disconnected_reason().is_some());
+
+    std::env::set_var("APPIMAGE", env.dir.path().join("a/b/c/d/e/f/Game.AppImage"));
+    let nested = ArcaneClient::init(GAME_ID);
+    std::env::set_var("APPIMAGE", env.dir.path().join("a/b/c/d/e/f/g/Game.AppImage"));
+    let too_deep = ArcaneClient::init(GAME_ID);
+    std::env::remove_var("APPIMAGE");
+
+    assert!(nested.expect("proof 6 parents above the AppImage").disconnected_reason().is_some());
+    assert!(too_deep.is_err(), "a proof 7 parents above the AppImage is out of reach");
 }
 
 #[test]

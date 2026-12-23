@@ -46,8 +46,9 @@ void Start()
 `ArcaneRuntime` initialises before the first scene, counts frames, reports the
 resolution and quality preset, pumps lobby events onto the main thread, and ends
 the play session on quit — and when you leave play mode, which the Editor
-otherwise treats as a game that never stopped. Every one of those is a checkbox
-in Project Settings.
+otherwise treats as a game that never stopped. Each automatic job except the
+ownership check is a checkbox in Project Settings. To run the check yourself, do
+not declare a game.
 
 ## Titles sold without DRM
 

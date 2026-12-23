@@ -40,7 +40,7 @@ Everything learned along the way — `user_id`, ticket expiry — is kept on the
 
 There is nothing to do. The store tells players that the files of a DRM-free game are theirs and that they can play without Arcane. Arcane adds a signed proof file, `arcane-drm-free.jwt`, to the install folder. With it, the same `init` call starts for anyone, owner or not.
 
-The SDK looks in the folder of the running executable and up to 6 parents, and on Linux also beside the AppImage file. It checks the signature, the title and the claim that DRM is off. A file that fails is ignored, and if `init` then fails, the error context says why under `drm_free_proof`.
+The SDK looks in the folder of the running executable and up to 6 parents, and on Linux also in the AppImage file's folder and up to 6 parents. It checks the signature, the title and the claim that DRM is off. A file that fails is ignored, and if `init` then fails, the error context says why under `drm_free_proof`.
 
 Turning DRM off is permanent for copies already sold: their proof never expires and opens later builds too. If the proof could not be written at install, launch the game once from Arcane while online. On macOS, keep the app in its install folder.
 
