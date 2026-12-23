@@ -147,10 +147,15 @@ impl ArcaneClient {
     /// - [`ArcaneClient::game_id`] is `ARCANE_GAME_ID`, or `""` when that is
     ///   unset or malformed;
     /// - [`ArcaneClient::refresh`], every achievement, friend, lobby and save
-    ///   call, and [`Net::open`] answer `arcane_unavailable` without touching
-    ///   the network. [`Net::send`] answers `lobby_closed`,
-    ///   [`P2p::launch_join_code`] answers nothing, and malformed arguments
-    ///   keep their own error. The client never reconnects.
+    ///   call that would reach Arcane, and [`Net::open`] answer
+    ///   `arcane_unavailable`, not retryable, without touching the network.
+    ///   [`Net::send`] answers `lobby_closed` and malformed arguments keep
+    ///   their own error. The client never reconnects.
+    /// - Calls that only read or arm memory do not fail:
+    ///   [`Achievements::is_unlocked`] and [`P2p::launch_join_code`] answer
+    ///   `None`, [`Friends::subscribe`] collects nothing and the event drains
+    ///   are empty. Use [`ArcaneClient::disconnected_reason`], not an error, to
+    ///   tell that the client is disconnected.
     ///
     /// That includes [`ArcaneClient::saves`]: save slots live in the desktop
     /// app, so a disconnected client can neither read nor write them. Keep a

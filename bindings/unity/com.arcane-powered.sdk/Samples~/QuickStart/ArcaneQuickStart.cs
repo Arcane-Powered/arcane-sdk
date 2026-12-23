@@ -21,6 +21,7 @@ public sealed class ArcaneQuickStart : MonoBehaviour
 
     private string _status = "…";
     private ArcaneAchievement[] _achievements;
+    private bool _disconnected;
 
     private void Start()
     {
@@ -28,6 +29,14 @@ public sealed class ArcaneQuickStart : MonoBehaviour
 
         if (Arcane.IsInitialized)
         {
+            ArcaneError disconnected = Arcane.DisconnectedReason;
+            if (disconnected != null)
+            {
+                _disconnected = true;
+                _status = "Running without Arcane: " + disconnected.Message;
+                return;
+            }
+
             _status = "Signed in as " + Arcane.UserId + " — " + Arcane.Ownership;
             LoadAchievements();
             return;
@@ -76,7 +85,7 @@ public sealed class ArcaneQuickStart : MonoBehaviour
         GUILayout.BeginArea(new Rect(16f, 16f, 460f, 320f));
         GUILayout.Label(_status);
 
-        if (Arcane.IsInitialized)
+        if (Arcane.IsInitialized && !_disconnected)
         {
             ArcaneSessionInfo session = Arcane.Session;
             GUILayout.Label(

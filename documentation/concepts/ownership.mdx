@@ -94,12 +94,13 @@ When Arcane launched the game and the desktop app answers, this is `init`: same 
 | `user_id()` | none |
 | `game_id()` | `ARCANE_GAME_ID`, or empty (C ABI: `-4`) when it is unset or malformed |
 | `session()` | `disabled`: no background thread, nothing retries |
-| `refresh()`, every achievement, friend, lobby and save call, and `Net::open` | `arcane_unavailable`, without touching the network |
+| `refresh()`, every achievement, friend, lobby and save call that would reach Arcane, and `Net::open` | `arcane_unavailable`, not retryable, without touching the network |
+| `is_unlocked`, `subscribe`, event drains | no error: nothing to report |
 | `Net::send` | `lobby_closed` |
 | `launch_join_code` | nothing |
 | Malformed arguments | their own error |
 
-The client never reconnects; the player gets Arcane back by starting the game from it. It never opens the `arcane-powered://` deep link, and a missing desktop app costs about a second at most. Once the app has answered, the ownership refresh takes as long as it does in `init`.
+To tell that the client is disconnected, read `disconnected_reason()` rather than waiting for an error. The client never reconnects; the player gets Arcane back by starting the game from it. It never opens the `arcane-powered://` deep link, and a missing desktop app costs about a second at most. Once the app has answered, the ownership refresh takes as long as it does in `init`.
 
 **Saves.** `saves()` has no local fallback: the slots live in the desktop app, so a disconnected client cannot read, write, list or delete them, and `status()` fails too. Keep your own save file on disk, and treat Arcane slots as the synced copy when the client is connected.
 

@@ -122,10 +122,13 @@ namespace ArcanePowered
         /// not. With Arcane there it behaves as <see cref="TryInit"/>; without
         /// it the client is disconnected, <see cref="DisconnectedReason"/> says
         /// why. <see cref="TryRefresh"/>, every achievement, friend, lobby and
-        /// save call, and opening the coop network fail with
-        /// <see cref="ArcaneErrorCode.ArcaneUnavailable"/>. A coop network send
-        /// answers <c>lobby_closed</c>, the launch join code is empty, and
-        /// malformed arguments keep their own error.
+        /// save call that would reach Arcane, and opening the coop network fail
+        /// with <see cref="ArcaneErrorCode.ArcaneUnavailable"/>, not retryable.
+        /// A coop network send answers <c>lobby_closed</c> and malformed
+        /// arguments keep their own error. Memory-only calls (the achievement
+        /// cache, the launch join code, friend subscription, event drains) do
+        /// not fail, so read <see cref="DisconnectedReason"/> to tell that the
+        /// client is disconnected.
         ///
         /// Answers <see langword="false"/> only when the native plugin is missing
         /// or the SDK itself failed, never because of Arcane or ownership. With

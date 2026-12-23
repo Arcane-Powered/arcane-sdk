@@ -423,13 +423,20 @@ void UArcaneSubsystem::DeclareDrmFree()
 
 FArcaneError UArcaneSubsystem::GetDisconnectedReason() const
 {
-	FArcaneError Err = FArcaneError::Ok();
 	if (!FArcanePoweredModule::IsAvailable())
 	{
-		return Err;
+		return MakePluginMissingError();
 	}
-	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	FArcaneError Err = FArcaneError::Ok();
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
+		if (Mod.ArcaneIsInitialized() != 1)
+		{
+			Err.Code = EArcaneErrorCode::NotInitialized;
+			Err.CodeName = TEXT("not_initialized");
+			Err.Message = TEXT("The Arcane SDK client is not initialised.");
+			return;
+		}
 		FString RawJson;
 		FArcaneError Ignored;
 		TSharedPtr<FJsonObject> Obj;
@@ -438,7 +445,7 @@ FArcaneError UArcaneSubsystem::GetDisconnectedReason() const
 			Err = ParseErrorObject(Obj);
 		}
 	});
-	return Err;
+	return bRan ? Err : MakePluginMissingError();
 }
 
 bool UArcaneSubsystem::IsNativeLoaded() const

@@ -73,9 +73,9 @@ match ArcaneClient::init() {
 
 ### `ArcaneClient::init_drm_free` / `arcane_sdk_init_drm_free`
 
-Never fails. What `init` would have returned is read from `disconnected_reason()` / `arcane_sdk_disconnected_reason_json`. A desktop app that is not listening reads `arcane_unavailable`.
+Never fails in Rust. `arcane_sdk_init_drm_free` returns `0` whether Arcane is there or not, and `2` with `internal` only if the SDK itself fails. What `init` would have returned is read from `disconnected_reason()` / `arcane_sdk_disconnected_reason_json`. A desktop app that is not listening reads `arcane_unavailable`.
 
-On such a disconnected client, `refresh`, every achievement, friend, lobby and save call, and `Net::open` return `arcane_unavailable` with `context.disconnected_reason`. It is reported as retryable, but the client never reconnects: only starting the game from Arcane Powered helps. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+On such a disconnected client, `refresh`, every achievement, friend, lobby and save call that would reach Arcane, and `Net::open` return `arcane_unavailable` with `context.disconnected_reason`. It is not retryable: the client never reconnects, and only starting the game from Arcane Powered helps. Memory-only calls (`is_unlocked`, `subscribe`, event drains) do not fail and argument errors keep their own code, so use `disconnected_reason()` to tell that the client is disconnected. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
 
 ### `ArcaneClient::init` / `arcane_sdk_init`
 

@@ -213,6 +213,7 @@ const REFRESHED: (&str, &str) = ("200 OK", r#"{"ok":true,"drm_enabled":false}"#)
 fn assert_offline<T: std::fmt::Debug>(result: Result<T, SdkError>) {
     let err = result.expect_err("a disconnected client makes no online call");
     assert_eq!(err.code(), "arcane_unavailable");
+    assert!(!err.is_retryable());
     assert!(err
         .context()
         .iter()

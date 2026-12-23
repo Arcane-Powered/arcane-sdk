@@ -174,6 +174,7 @@ pub struct SdkError {
     message: String,
     hint: Option<String>,
     context: Vec<(String, String)>,
+    permanent: bool,
 }
 
 impl SdkError {
@@ -183,6 +184,7 @@ impl SdkError {
             message: message.into(),
             hint: None,
             context: Vec::new(),
+            permanent: false,
         }
     }
 
@@ -228,7 +230,14 @@ impl SdkError {
     /// Whether retrying the same call could succeed once an external condition
     /// changes (network comes back, Arcane opens, the player signs in) without
     /// the developer changing any code.
+    ///
+    /// Always `false` for what a disconnected
+    /// [`ArcaneClient::init_drm_free`](crate::ArcaneClient::init_drm_free)
+    /// client answers: it never reconnects.
     pub fn is_retryable(&self) -> bool {
+        if self.permanent {
+            return false;
+        }
         matches!(
             self.code,
             ErrorCode::TicketMissing
@@ -308,7 +317,11 @@ impl SdkError {
     /// [`ArcaneClient::init_drm_free`](crate::ArcaneClient::init_drm_free)
     /// left disconnected.
     pub(crate) fn disconnected(reason: &SdkError) -> Self {
-        Self::arcane_unavailable("This game is running without Arcane, so online features are off.")
+        let mut error = Self::arcane_unavailable(
+            "This game is running without Arcane, so online features are off.",
+        );
+        error.permanent = true;
+        error
             .with_hint(
                 "Read ArcaneClient::disconnected_reason for the cause. The client does not \
                  reconnect: start the game again from Arcane Powered.",
@@ -510,6 +523,18 @@ mod tests {
         assert!(!SdkError::lobby_full("x").is_retryable());
         assert!(!SdkError::lobby_closed("x").is_retryable());
         assert!(!SdkError::not_friends("x").is_retryable());
+    }
+
+    #[test]
+    fn a_disconnected_client_error_is_not_retryable() {
+        let reason = SdkError::arcane_unavailable("x");
+        let err = SdkError::disconnected(&reason);
+        let parsed: serde_json::Value = serde_json::from_str(&err.to_json()).unwrap();
+
+        assert!(reason.is_retryable());
+        assert_eq!(err.code(), "arcane_unavailable");
+        assert!(!err.is_retryable());
+        assert_eq!(parsed["retryable"], false);
     }
 
     #[test]

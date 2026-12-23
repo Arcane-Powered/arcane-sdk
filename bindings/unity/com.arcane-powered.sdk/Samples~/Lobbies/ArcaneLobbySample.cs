@@ -93,6 +93,14 @@ public sealed class ArcaneLobbySample : MonoBehaviour
             return;
         }
 
+        ArcaneError disconnected = Arcane.DisconnectedReason;
+        if (disconnected != null)
+        {
+            GUILayout.Label("Online features are off: " + disconnected.Message);
+            GUILayout.EndArea();
+            return;
+        }
+
         if (_lobby == null)
         {
             DrawLobbyMenu();
