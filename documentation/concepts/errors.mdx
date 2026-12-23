@@ -22,7 +22,7 @@ ticket_invalid: The cached ticket was issued for a different title.
 ```
 
 ```rust
-match ArcaneClient::init() {
+match ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413") {
     Ok(client) => start_game(client),
     Err(err) => {
         eprintln!("{err}");                    // full detail for your logs
@@ -38,12 +38,11 @@ match ArcaneClient::init() {
 
 | Code | Problem | What to do | Retryable |
 |------|---------|------------|-----------|
-| `missing_game_id` | `ARCANE_GAME_ID` is unset or empty — the game was started outside Arcane Powered | Launch the game from the Arcane desktop app. For [local development](/concepts/local-development), set the variable to your title's game id | no |
-| `invalid_game_id` | The value in `ARCANE_GAME_ID` is over 256 bytes, or has a character outside `A–Z a–z 0–9 _ - .` | Check the value in the environment — the context names the bad character and its index | no |
+| `invalid_game_id` | The id passed to `init` is empty, over 256 bytes, has a character outside `A–Z a–z 0–9 _ - .`, or differs from `ARCANE_GAME_ID` | Check the id in your code. The context names the bad character, or both ids | no |
 | `invalid_argument` | An argument other than the game id is empty, oversized, or has a forbidden character: an [achievement](/concepts/achievements) key over 64 bytes or not kebab-case (`a–z 0–9` groups joined by single `-`, e.g. `first-blood`), a [lobby](/concepts/lobbies) payload over 4096 bytes, a join code that is not six characters of `A–H J–N P–Z 2–9`, a lobby / user id outside `A–Za–z0–9-`, lobby metadata or search filters that break the [metadata rules](/concepts/lobbies) (16 pairs, keys `a–z 0–9 _` up to 32 bytes, values up to 128 characters, 2048 bytes in all), or a search limit outside 1–50 | Check the value. Raised before any network call, or when Arcane rejects it | no |
 | `ticket_missing` | No ticket cached for the signed-in account, or an empty ticket while DRM is on | Open Arcane desktop once while online. `init` normally refreshes this for you | yes |
 | `ticket_expired` | JWT past `exp` (beyond ±5 min skew) | `init` normally refreshes this for you; otherwise reconnect online via Arcane | yes |
-| `ticket_invalid` | Bad JWT, missing/unreadable JWKS, unknown `kid`, wrong title, `own=false`, corrupt file | Refresh via Arcane. If `expected` ≠ `ticket_gid` in the context, your game id is wrong | no |
+| `ticket_invalid` | Bad JWT, unknown `kid`, wrong title, `own=false`, corrupt file | Refresh via Arcane. An unknown `kid` needs a game update. If `expected` ≠ `ticket_gid` in the context, your game id is wrong | no |
 | `device_mismatch` | Ticket bound to another machine | Refresh ownership on this machine while online. Context shows both fingerprints | no |
 | `clock_rollback` | System clock earlier than the ticket or the last-seen time | Enable automatic date & time, then retry | no |
 | `not_owned` | Cloud confirmed this account does not own the title | Send the player to the Arcane Store or marketplace | no |
@@ -66,28 +65,24 @@ match ArcaneClient::init() {
 | `not_in_lobby` | The [coop network](/concepts/coop-network) was opened on a lobby this player is not in | Create or join the lobby first, then open the network | no |
 | `no_open_session` | The desktop app has no play session open for your game, so it will not open the coop network | Let `init` finish, and launch the game from Arcane Powered. It succeeds once the session is open | yes |
 | `ambiguous_session` | Several accounts hold a ticket for this title and Arcane has not recorded which is signed in | Open Arcane desktop once so it records the session. Needs a build that writes `session.json` | no |
-| `not_initialized` | A C ABI getter was called before `arcane_sdk_init` | Call `arcane_sdk_init` once at launch first | no |
+| `not_initialized` | A C ABI getter was called before `arcane_sdk_init_game` | Call `arcane_sdk_init_game` once at launch first | no |
 | `internal` | Filesystem / path failure | Check permissions on the Arcane DRM directory — context names the path | no |
 
 ## By function
 
-### `ArcaneClient::init_drm_free` / `arcane_sdk_init_drm_free`
+### `ArcaneClient::init` / `arcane_sdk_init_game`
 
-Never fails in Rust. `arcane_sdk_init_drm_free` returns `0` whether Arcane is there or not, and `2` with `internal` only if the SDK itself fails. What `init` would have returned is read from `disconnected_reason()` / `arcane_sdk_disconnected_reason_json`. A desktop app that is not listening reads `arcane_unavailable`.
+Can return any code in the table except `not_initialized`. `arcane_sdk_init_game` also answers `invalid_argument` (return value `1`) when the id is null or not UTF-8.
 
-On such a disconnected client, `refresh`, every achievement, friend, lobby and save call that would reach Arcane, and `Net::open` return `arcane_unavailable` with `context.disconnected_reason`. It is not retryable: the client never reconnects, and only starting the game from Arcane Powered helps. Memory-only calls (`is_unlocked`, `subscribe`, event drains) do not fail and argument errors keep their own code, so use `disconnected_reason()` to tell that the client is disconnected. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+`invalid_game_id` comes first, before any filesystem or network work. Init then asks the Arcane desktop app (opening it if needed), and reads the cached ticket only when the app answers that the cloud is unreachable. So `not_owned`, `access_expired`, `not_released`, `demo_build_required`, `network_required`, `not_authenticated` and `arcane_unavailable` can all come back. A title with DRM off resolves to `DrmDisabled` from a signed `drm: false` ticket; without one init fails with `ticket_missing`.
 
-### `ArcaneClient::init` / `arcane_sdk_init`
-
-Can return any code in the table except `not_initialized`.
-
-`missing_game_id` and `invalid_game_id` come first, before any filesystem or network work: init reads the game id from `ARCANE_GAME_ID`, which Arcane Powered sets when it launches your game. If the title has DRM off and a signed `drm: false` ticket is present, init succeeds with `DrmDisabled`; without that ticket it fails with `ticket_missing`. When the offline check returns `ticket_missing` or `ticket_expired`, init contacts Arcane desktop (and may open it), which adds `not_owned`, `access_expired`, `not_released`, `demo_build_required`, `network_required`, `not_authenticated` and `arcane_unavailable` to the possible outcomes.
+With a valid [DRM-free proof](/concepts/ownership#titles-sold-without-drm), init does not fail for lack of Arcane. The error a DRM title would have met is read from `disconnected_reason()` / `arcane_sdk_disconnected_reason_json`. On such a disconnected client, `refresh`, every achievement, friend, lobby and save call that would reach Arcane, and `Net::open` return `arcane_unavailable` with `context.disconnected_reason`. It is not retryable: the client never reconnects. Memory-only calls (`is_unlocked`, `subscribe`, event drains) do not fail and argument errors keep their own code.
 
 The play session opened by `init` never surfaces an error; see [Session](/concepts/session).
 
 ### `ArcaneClient::refresh` / `arcane_sdk_refresh`
 
-Same codes as init, minus `missing_game_id` and `invalid_game_id` (the id was already read and validated). Always contacts the desktop app, so it never returns a purely offline result. On failure the client keeps its previous state.
+Same codes as init, minus `invalid_game_id` (the id was already validated). Always contacts the desktop app, so it never returns a purely offline result. On failure the client keeps its previous state.
 
 Under `ARCANE_OFFLINE_ONLY` it returns `network_required` immediately.
 
@@ -133,7 +128,7 @@ Never fail and never return a `Result`. Before the desktop app acknowledges the 
 
 ### C ABI getters
 
-`not_initialized` before `arcane_sdk_init` succeeds. Return codes: [C ABI](/reference/c-abi#return-conventions).
+`not_initialized` before `arcane_sdk_init_game` succeeds. Return codes: [C ABI](/reference/c-abi#return-conventions).
 
 ## Status vs error
 

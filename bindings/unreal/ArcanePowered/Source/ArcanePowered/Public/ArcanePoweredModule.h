@@ -37,7 +37,7 @@ public:
 		return true;
 	}
 
-	using FnInit = int (*)(char*, size_t);
+	using FnInit = int (*)(const char*, char*, size_t);
 	using FnIsInitialized = int (*)();
 	using FnShutdown = void (*)();
 	using FnRefresh = int (*)(char*, size_t);
@@ -67,7 +67,6 @@ public:
 	using FnNetIsOpen = int (*)();
 
 	FnInit ArcaneInit = nullptr;
-	FnInit ArcaneInitDrmFree = nullptr;
 	FnGetStr ArcaneDisconnectedReasonJson = nullptr;
 	FnIsInitialized ArcaneIsInitialized = nullptr;
 	FnShutdown ArcaneShutdown = nullptr;

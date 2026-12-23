@@ -54,10 +54,10 @@ pub(crate) struct SdkErrorBody {
 pub(crate) fn offline_only() -> bool {
     #[cfg(feature = "dev-overrides")]
     {
-        return matches!(
+        matches!(
             env::var(OFFLINE_ONLY_ENV).ok().as_deref().map(str::trim),
             Some("1") | Some("true")
-        );
+        )
     }
     #[cfg(not(feature = "dev-overrides"))]
     {

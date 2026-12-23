@@ -128,7 +128,7 @@ where
     let guard = CLIENT.read().unwrap_or_else(|e| e.into_inner());
     let Some(client) = guard.as_ref() else {
         let err = SdkError::not_initialized("The Arcane SDK client is not initialised.")
-            .with_hint("Call arcane_sdk_init once at launch before reading client state.");
+            .with_hint("Call arcane_sdk_init_game once at launch before reading client state.");
         store_error(&err);
         return ARCANE_ERR_NOT_INITIALIZED;
     };
@@ -183,34 +183,38 @@ fn install_client(client: ArcaneClient) {
     clear_error();
 }
 
-/// Verify ownership and create the client. Call once at launch. Returns 0 or 2.
+/// Verify ownership and create the client. Call once at launch with the title's game id written in your code.
+/// Returns 0, 1 (`game_id` null or not UTF-8) or 2.
+/// With a DRM-free proof, may return 0 disconnected: see `arcane_sdk_disconnected_reason_json`.
 /// Blocks, for tens of seconds if Arcane has to be started.
 /// # Safety
-/// `err_buf`: null or `err_len` writable bytes.
+/// `game_id`: null or a NUL-terminated string. `err_buf`: null or `err_len` writable bytes.
 #[no_mangle]
-pub unsafe extern "C" fn arcane_sdk_init(err_buf: *mut c_char, err_len: usize) -> c_int {
-    guard_action(err_buf, err_len, || match ArcaneClient::init() {
-        Ok(client) => {
-            install_client(client);
-            ARCANE_OK
-        }
-        Err(err) => {
-            write_err(&err, err_buf, err_len);
-            ARCANE_ERR_SDK
-        }
-    })
-}
-
-/// `arcane_sdk_init` for titles sold without DRM: runs for anyone, owner or not. Returns 0 (2 on an internal failure).
-/// Without Arcane the client is disconnected: online calls fail, see `arcane_sdk_disconnected_reason_json`.
-/// Blocks.
-/// # Safety
-/// `err_buf`: null or `err_len` writable bytes.
-#[no_mangle]
-pub unsafe extern "C" fn arcane_sdk_init_drm_free(err_buf: *mut c_char, err_len: usize) -> c_int {
+pub unsafe extern "C" fn arcane_sdk_init_game(
+    game_id: *const c_char,
+    err_buf: *mut c_char,
+    err_len: usize,
+) -> c_int {
     guard_action(err_buf, err_len, || {
-        install_client(ArcaneClient::init_drm_free());
-        ARCANE_OK
+        let id = (!game_id.is_null())
+            .then(|| CStr::from_ptr(game_id).to_str().ok())
+            .flatten();
+        let Some(id) = id else {
+            let err = SdkError::invalid_argument("The game id is null or not UTF-8.")
+                .with_hint("Pass arcane_sdk_init_game the game id from the Arcane portal.");
+            write_err(&err, err_buf, err_len);
+            return ARCANE_ERR_ARGUMENT;
+        };
+        match ArcaneClient::init(id) {
+            Ok(client) => {
+                install_client(client);
+                ARCANE_OK
+            }
+            Err(err) => {
+                write_err(&err, err_buf, err_len);
+                ARCANE_ERR_SDK
+            }
+        }
     })
 }
 
@@ -237,7 +241,7 @@ pub unsafe extern "C" fn arcane_sdk_refresh(err_buf: *mut c_char, err_len: usize
         let Some((mut client, generation)) = client_snapshot_with_generation() else {
             let err = SdkError::not_initialized("The Arcane SDK client is not initialised.")
                 .with_hint(
-                    "Call arcane_sdk_init once at launch before calling arcane_sdk_refresh.",
+                    "Call arcane_sdk_init_game once at launch before calling arcane_sdk_refresh.",
                 );
             write_err(&err, err_buf, err_len);
             return ARCANE_ERR_ARGUMENT;
@@ -315,7 +319,7 @@ pub unsafe extern "C" fn arcane_sdk_set_graphics(
         let guard = CLIENT.read().unwrap_or_else(|e| e.into_inner());
         let Some(client) = guard.as_ref() else {
             let err = SdkError::not_initialized("The Arcane SDK client is not initialised.")
-                .with_hint("Call arcane_sdk_init once at launch before arcane_sdk_set_graphics.");
+                .with_hint("Call arcane_sdk_init_game once at launch before arcane_sdk_set_graphics.");
             store_error(&err);
             return ARCANE_ERR_ARGUMENT;
         };
@@ -344,7 +348,7 @@ pub unsafe extern "C" fn arcane_sdk_achievements_json(buf: *mut c_char, len: usi
     guard(ARCANE_ERR_UNAVAILABLE, || {
         let Some(client) = client_snapshot() else {
             let err = SdkError::not_initialized("The Arcane SDK client is not initialised.")
-                .with_hint("Call arcane_sdk_init once at launch before reading achievements.");
+                .with_hint("Call arcane_sdk_init_game once at launch before reading achievements.");
             store_error(&err);
             return ARCANE_ERR_NOT_INITIALIZED;
         };
@@ -382,7 +386,7 @@ pub unsafe extern "C" fn arcane_sdk_achievement_unlock(
         let Some(client) = client_snapshot() else {
             let err = SdkError::not_initialized("The Arcane SDK client is not initialised.")
                 .with_hint(
-                    "Call arcane_sdk_init once at launch before arcane_sdk_achievement_unlock.",
+                    "Call arcane_sdk_init_game once at launch before arcane_sdk_achievement_unlock.",
                 );
             write_err(&err, err_buf, err_len);
             return ARCANE_ERR_ARGUMENT;
@@ -434,7 +438,7 @@ pub unsafe extern "C" fn arcane_sdk_friends_json(buf: *mut c_char, len: usize) -
     guard(ARCANE_ERR_UNAVAILABLE, || {
         let Some(client) = client_snapshot() else {
             let err = SdkError::not_initialized("The Arcane SDK client is not initialised.")
-                .with_hint("Call arcane_sdk_init once at launch before reading friends.");
+                .with_hint("Call arcane_sdk_init_game once at launch before reading friends.");
             store_error(&err);
             return ARCANE_ERR_NOT_INITIALIZED;
         };
@@ -539,7 +543,7 @@ fn lobby_result(lobby: Result<crate::p2p::Lobby, SdkError>, buf: *mut c_char, le
 fn lobby_client(action: &str) -> Result<ArcaneClient, SdkError> {
     client_snapshot().ok_or_else(|| {
         SdkError::not_initialized("The Arcane SDK client is not initialised.").with_hint(format!(
-            "Call arcane_sdk_init once at launch before {action}."
+            "Call arcane_sdk_init_game once at launch before {action}."
         ))
     })
 }
@@ -1278,17 +1282,13 @@ pub unsafe extern "C" fn arcane_sdk_user_id(buf: *mut c_char, len: usize) -> c_i
     })
 }
 
-/// Game id; `-4` when disconnected without `ARCANE_GAME_ID`.
+/// The id given to `arcane_sdk_init_game`.
 /// # Safety
 /// `buf`: null or `len` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn arcane_sdk_game_id(buf: *mut c_char, len: usize) -> c_int {
     guard(ARCANE_ERR_UNAVAILABLE, || {
-        with_client(buf, len, |c| {
-            Some(c.game_id())
-                .filter(|id| !id.is_empty())
-                .map(str::to_string)
-        })
+        with_client(buf, len, |c| Some(c.game_id().to_string()))
     })
 }
 

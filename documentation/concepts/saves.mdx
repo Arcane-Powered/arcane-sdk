@@ -30,7 +30,7 @@ Before starting a game, the Arcane Powered desktop app checks the cloud head:
 ```rust
 use arcane_sdk::ArcaneClient;
 
-let client = ArcaneClient::init()?;
+let client = ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413")?;
 let saves = client.saves();
 
 saves.write("slot-1", b"{\"chapter\":3}")?;

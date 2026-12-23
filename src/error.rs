@@ -36,8 +36,6 @@ pub enum ErrorCode {
     /// No play session open, so the coop network cannot start.
     NoOpenSession,
     RateLimited,
-    /// `ARCANE_GAME_ID` unset.
-    MissingGameId,
     InvalidGameId,
     InvalidArgument,
     /// Several cached accounts and none recorded as signed in.
@@ -87,7 +85,6 @@ impl ErrorCode {
             Self::NotInLobby => "not_in_lobby",
             Self::NoOpenSession => "no_open_session",
             Self::RateLimited => "rate_limited",
-            Self::MissingGameId => "missing_game_id",
             Self::InvalidGameId => "invalid_game_id",
             Self::InvalidArgument => "invalid_argument",
             Self::AmbiguousSession => "ambiguous_session",
@@ -334,10 +331,6 @@ impl SdkError {
         Self::new(ErrorCode::RateLimited, message)
     }
 
-    pub(crate) fn missing_game_id(message: impl Into<String>) -> Self {
-        Self::new(ErrorCode::MissingGameId, message)
-    }
-
     pub(crate) fn invalid_game_id(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::InvalidGameId, message)
     }
@@ -458,7 +451,6 @@ mod tests {
         assert!(SdkError::not_authenticated("x").is_retryable());
         assert!(!SdkError::not_owned("x").is_retryable());
         assert!(!SdkError::device_mismatch("x").is_retryable());
-        assert!(!SdkError::missing_game_id("x").is_retryable());
         assert!(!SdkError::invalid_game_id("x").is_retryable());
         assert!(!SdkError::invalid_argument("x").is_retryable());
         assert!(!SdkError::feature_unavailable("x").is_retryable());
@@ -505,6 +497,5 @@ mod tests {
         );
         assert_eq!(SdkError::invalid_argument("x").code(), "invalid_argument");
         assert_eq!(SdkError::invalid_game_id("x").code(), "invalid_game_id");
-        assert_eq!(SdkError::missing_game_id("x").code(), "missing_game_id");
     }
 }

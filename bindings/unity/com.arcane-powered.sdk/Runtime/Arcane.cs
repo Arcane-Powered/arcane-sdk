@@ -16,6 +16,7 @@ namespace ArcanePowered
         private static readonly ArcaneLobbies LobbiesApi = new ArcaneLobbies();
         private static readonly ArcaneNet NetApi = new ArcaneNet();
         private static readonly Queue<Action> MainThreadWork = new Queue<Action>();
+        private static string _declaredGameId;
 
         /// <summary>False when the native plugin is missing from the project.</summary>
         public static bool IsPluginAvailable
@@ -53,32 +54,19 @@ namespace ArcanePowered
             get { return NetApi; }
         }
 
-        /// <summary>Ownership check; false, not a throw, when the player may not play. Blocks, and may wait for the desktop app to launch.</summary>
-        public static bool TryInit(out ArcaneError error)
-        {
-            return ArcaneCall.Run(ArcaneNative.arcane_sdk_init, out error);
-        }
-
-        /// <summary>Like <see cref="TryInit"/> but throws <see cref="ArcaneException"/>.</summary>
-        public static void Init()
-        {
-            ArcaneError error;
-            if (!TryInit(out error))
-            {
-                throw new ArcaneException(error);
-            }
-        }
-
         /// <summary>
-        /// Only for a title with DRM off in the portal: runs for anyone, owner or not. Without Arcane the client is
-        /// disconnected, see <see cref="DisconnectedReason"/> and documentation/concepts/ownership.mdx.
-        /// False only if the plugin is missing or the SDK fails. With AutoInitialize, use <see cref="DeclareDrmFree"/>.
+        /// Ownership check; false, not a throw, when the player may not play. Write the id in code.
+        /// A DRM-free title may start without Arcane: see <see cref="DisconnectedReason"/>.
+        /// Blocks, and may wait for the desktop app to launch.
         /// </summary>
-        public static bool TryInitDrmFree(out ArcaneError error)
+        public static bool TryInit(string gameId, out ArcaneError error)
         {
+            byte[] encodedGameId = ArcaneBuffer.ToUtf8(gameId ?? string.Empty);
             try
             {
-                return ArcaneCall.Run(ArcaneNative.arcane_sdk_init_drm_free, out error);
+                return ArcaneCall.Run(
+                    (buffer, length) => ArcaneNative.arcane_sdk_init_game(encodedGameId, buffer, length),
+                    out error);
             }
             catch (EntryPointNotFoundException)
             {
@@ -87,27 +75,34 @@ namespace ArcanePowered
             }
         }
 
-        public static void InitDrmFree()
+        /// <summary>Like <see cref="TryInit"/> but throws <see cref="ArcaneException"/>.</summary>
+        public static void Init(string gameId)
         {
             ArcaneError error;
-            if (!TryInitDrmFree(out error))
+            if (!TryInit(gameId, out error))
             {
                 throw new ArcaneException(error);
             }
         }
 
         /// <summary>
-        /// Makes auto-init use <see cref="TryInitDrmFree"/>. Only for DRM-off titles; call it from a
-        /// <c>[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]</c> method.
+        /// Gives auto-init the game id. Call it from a
+        /// <c>[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]</c> method;
+        /// it lasts for one play session.
         /// </summary>
-        public static void DeclareDrmFree()
+        public static void DeclareGame(string gameId)
         {
-            DrmFreeDeclared = true;
+            _declaredGameId = gameId;
         }
 
-        internal static bool DrmFreeDeclared { get; private set; }
+        internal static string TakeDeclaredGame()
+        {
+            string gameId = _declaredGameId;
+            _declaredGameId = null;
+            return gameId;
+        }
 
-        /// <summary>Why <see cref="TryInitDrmFree"/> left the client disconnected; null if connected or not initialised.</summary>
+        /// <summary>Why a DRM-free title runs without Arcane; null if connected or not initialised.</summary>
         public static ArcaneError DisconnectedReason
         {
             get
@@ -121,7 +116,7 @@ namespace ArcanePowered
                 }
                 catch (EntryPointNotFoundException)
                 {
-                    return ArcaneError.PluginMissing();
+                    return null;
                 }
             }
         }

@@ -14,8 +14,8 @@ namespace ArcanePowered
         private static ArcaneSettings _instance;
 
         [Header("Lifecycle")]
-        [Tooltip("Call Arcane.Init() before the first scene loads. Turn this off to check ownership yourself, " +
-                 "for example behind a splash screen you control.")]
+        [Tooltip("Report an error when no game was declared. A game declared by Arcane.DeclareGame is always checked before the first scene loads; " +
+                 "to start the SDK yourself, do not declare one.")]
         [SerializeField]
         private bool autoInitialize = true;
 
@@ -45,11 +45,6 @@ namespace ArcanePowered
         private float lobbyPollInterval = 1f;
 
         [Header("Editor")]
-        [Tooltip("The game id from the Arcane portal, used in the Editor only. Arcane Powered sets ARCANE_GAME_ID " +
-                 "itself when it launches a shipped build; nothing sets it for the Editor.")]
-        [SerializeField]
-        private string editorGameId = string.Empty;
-
         [Tooltip("Which account's ticket to read, in the Editor only. Leave it empty to follow whichever account " +
                  "is signed in to the Arcane desktop app.")]
         [SerializeField]
@@ -106,11 +101,6 @@ namespace ArcanePowered
             get { return lobbyPollInterval; }
         }
 
-        public string EditorGameId
-        {
-            get { return editorGameId; }
-        }
-
         public string EditorUserId
         {
             get { return editorUserId; }
@@ -120,7 +110,6 @@ namespace ArcanePowered
         internal void ApplyEditorEnvironment()
         {
 #if UNITY_EDITOR
-            Apply("ARCANE_GAME_ID", editorGameId);
             Apply("ARCANE_USER_ID", editorUserId);
 #endif
         }

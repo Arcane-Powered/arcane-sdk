@@ -10,7 +10,7 @@
 
 namespace
 {
-	std::atomic<bool> bDrmFreeDeclared{false};
+	FString DeclaredGameId;
 
 	constexpr int32 ArcaneOk = 0;
 	constexpr int32 ArcaneErrNotInitialized = -1;
@@ -228,7 +228,6 @@ EArcaneErrorCode FArcaneError::ParseCode(const FString& WireCode)
 	if (WireCode == TEXT("plugin_missing")) return EArcaneErrorCode::PluginMissing;
 	if (WireCode == TEXT("not_initialized")) return EArcaneErrorCode::NotInitialized;
 	if (WireCode == TEXT("invalid_argument")) return EArcaneErrorCode::InvalidArgument;
-	if (WireCode == TEXT("missing_game_id")) return EArcaneErrorCode::MissingGameId;
 	if (WireCode == TEXT("invalid_game_id")) return EArcaneErrorCode::InvalidGameId;
 	if (WireCode == TEXT("ticket_missing")) return EArcaneErrorCode::TicketMissing;
 	if (WireCode == TEXT("ticket_expired")) return EArcaneErrorCode::TicketExpired;
@@ -268,9 +267,15 @@ void UArcaneSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 
+	const FString GameId = MoveTemp(DeclaredGameId);
+	DeclaredGameId.Reset();
+
 	FArcaneError InitError;
-	const bool bStarted = bDrmFreeDeclared.load() ? TryInitializeDrmFree(InitError) : TryInitialize(InitError);
-	if (!bStarted)
+	if (GameId.IsEmpty())
+	{
+		UE_LOG(LogArcanePowered, Warning, TEXT("No game declared, Arcane SDK not initialised: call UArcaneSubsystem::DeclareGame before Super::Init(), or TryInitialize with the game id."));
+	}
+	else if (!TryInitialize(GameId, InitError))
 	{
 		UE_LOG(LogArcanePowered, Warning, TEXT("Arcane SDK init did not succeed at startup: [%s] %s"), *InitError.CodeName, *InitError.Message);
 	}
@@ -365,7 +370,7 @@ FArcaneError UArcaneSubsystem::ReadLastNativeError()
 	return bRan ? Err : MakePluginMissingError();
 }
 
-bool UArcaneSubsystem::TryInitialize(FArcaneError& OutError)
+bool UArcaneSubsystem::TryInitialize(const FString& GameId, FArcaneError& OutError)
 {
 	if (!FArcanePoweredModule::IsAvailable())
 	{
@@ -377,7 +382,7 @@ bool UArcaneSubsystem::TryInitialize(FArcaneError& OutError)
 	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
 	{
 		ANSICHAR ErrBuf[1024] = {0};
-		const int32 Rc = Mod.ArcaneInit(ErrBuf, sizeof(ErrBuf));
+		const int32 Rc = Mod.ArcaneInit(TCHAR_TO_UTF8(*GameId), ErrBuf, sizeof(ErrBuf));
 		if (Rc == ArcaneOk)
 		{
 			OutError = FArcaneError::Ok();
@@ -394,38 +399,9 @@ bool UArcaneSubsystem::TryInitialize(FArcaneError& OutError)
 	return bOk;
 }
 
-bool UArcaneSubsystem::TryInitializeDrmFree(FArcaneError& OutError)
+void UArcaneSubsystem::DeclareGame(const FString& GameId)
 {
-	if (!FArcanePoweredModule::IsAvailable())
-	{
-		OutError = MakePluginMissingError();
-		return false;
-	}
-
-	bool bOk = false;
-	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
-	{
-		ANSICHAR ErrBuf[1024] = {0};
-		const int32 Rc = Mod.ArcaneInitDrmFree(ErrBuf, sizeof(ErrBuf));
-		if (Rc == ArcaneOk)
-		{
-			OutError = FArcaneError::Ok();
-			bOk = true;
-			return;
-		}
-		OutError = ReadLastNativeErrorLocked(Mod);
-	});
-	if (!bRan)
-	{
-		OutError = MakePluginMissingError();
-		return false;
-	}
-	return bOk;
-}
-
-void UArcaneSubsystem::DeclareDrmFree()
-{
-	bDrmFreeDeclared.store(true);
+	DeclaredGameId = GameId;
 }
 
 FArcaneError UArcaneSubsystem::GetDisconnectedReason() const

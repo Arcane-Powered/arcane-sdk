@@ -1,7 +1,7 @@
 ---
 title: "C ABI"
 description: "FFI entry points for Unity, Unreal, and other native engines."
-keywords: ["ffi", "c abi", "unity", "unreal", "arcane_sdk_init", "singleton", "header"]
+keywords: ["ffi", "c abi", "unity", "unreal", "arcane_sdk_init_game", "singleton", "header"]
 ---
 
 Minimal C ABI for engines that cannot call Rust directly. Build as `cdylib` or `staticlib`, include [`include/arcane_sdk.h`](https://github.com/Arcane-Powered/arcane-sdk/blob/main/include/arcane_sdk.h), then init at launch — passing nothing but an error buffer.
@@ -27,12 +27,12 @@ cargo install cbindgen --version 0.29.4 --locked
 
 Two conventions, by function kind. Both are in the header as named constants.
 
-**Actions** — `arcane_sdk_init`, `arcane_sdk_refresh`, `arcane_sdk_set_graphics`, `arcane_sdk_achievement_unlock`, `arcane_sdk_lobby_invite`, `arcane_sdk_lobby_leave`, `arcane_sdk_lobby_close`, `arcane_sdk_friends_subscribe`:
+**Actions** — `arcane_sdk_init_game`, `arcane_sdk_refresh`, `arcane_sdk_set_graphics`, `arcane_sdk_achievement_unlock`, `arcane_sdk_lobby_invite`, `arcane_sdk_lobby_leave`, `arcane_sdk_lobby_close`, `arcane_sdk_friends_subscribe`:
 
 | Return | Constant | Meaning |
 |--------|----------|---------|
 | `0` | `ARCANE_OK` | Success |
-| `1` | `ARCANE_ERR_ARGUMENT` | Bad argument, or not initialised — `arcane_sdk_init` never returns it |
+| `1` | `ARCANE_ERR_ARGUMENT` | Bad argument, or not initialised |
 | `2` | `ARCANE_ERR_SDK` | `SdkError` written to `err_buf` |
 
 **Getters** — the `char *buf` functions:
@@ -40,7 +40,7 @@ Two conventions, by function kind. Both are in the header as named constants.
 | Return | Constant | Meaning |
 |--------|----------|---------|
 | `>= 0` | — | Bytes written, excluding the NUL |
-| `-1` | `ARCANE_ERR_NOT_INITIALIZED` | `arcane_sdk_init` has not succeeded |
+| `-1` | `ARCANE_ERR_NOT_INITIALIZED` | `arcane_sdk_init_game` has not succeeded |
 | `-2` | `ARCANE_ERR_BAD_BUFFER` | Null buffer or zero length |
 | `-3` | `ARCANE_ERR_BUFFER_TOO_SMALL` | Buffer left as an empty string, never truncated |
 | `-4` | `ARCANE_ERR_UNAVAILABLE` | No value to report. From `arcane_sdk_saves_read`, an SDK error (see `arcane_sdk_last_error_json`) — never "no save" |
@@ -48,26 +48,20 @@ Two conventions, by function kind. Both are in the header as named constants.
 
 ## Actions
 
-### `arcane_sdk_init`
+### `arcane_sdk_init_game`
 
 ```c
-int arcane_sdk_init(char *err_buf, size_t err_len);
-```
-
-Checks ownership and builds the singleton. Call once at launch. You pass no id: the SDK reads it from the environment. To run outside the launcher, see [Local development](/concepts/local-development).
-
-It takes no string argument, so it never returns `1`: the result is `0` or `2`. On `2`, `err_buf` holds `code: message — hint (context…)`. Parse up to the first `:` for the stable code — `missing_game_id` is what you get when nothing set `ARCANE_GAME_ID`.
-
-**Errors:** every code in the [Errors table](/concepts/errors#error-codes) except `not_initialized`.
-
-### `arcane_sdk_init_drm_free`
-
-```c
-int arcane_sdk_init_drm_free(char *err_buf, size_t err_len);
+int arcane_sdk_init_game(const char *game_id, char *err_buf, size_t err_len);
 int arcane_sdk_disconnected_reason_json(char *buf, size_t len);
 ```
 
-For a title **sold without DRM only**, instead of `arcane_sdk_init`. Returns `0` whether Arcane is there or not (`2` only on an `internal` SDK failure). The second function writes why the client is disconnected, in the shape of `arcane_sdk_last_error_json`, and answers `-4` when it is connected. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+Checks ownership and builds the singleton. Call once at launch, with your title's game id. To run outside the launcher, see [Local development](/concepts/local-development).
+
+It returns `0`, `1` (the id is null or not UTF-8) or `2`. On `1` and `2`, `err_buf` holds `code: message — hint (context…)`. Parse up to the first `:` for the stable code.
+
+With a valid DRM-free proof beside the game, it returns `0` without Arcane. The second function then writes why the client is disconnected, in the shape of `arcane_sdk_last_error_json`, and answers `-4` when it is connected. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+
+**Errors:** every code in the [Errors table](/concepts/errors#error-codes) except `not_initialized`.
 
 ### `arcane_sdk_refresh`
 
@@ -75,7 +69,7 @@ For a title **sold without DRM only**, instead of `arcane_sdk_init`. Returns `0`
 int arcane_sdk_refresh(char *err_buf, size_t err_len);
 ```
 
-Re-runs the check against Arcane desktop and updates the singleton. Returns `1` if `arcane_sdk_init` has not succeeded. On failure the client keeps its previous state.
+Re-runs the check against Arcane desktop and updates the singleton. Returns `1` if `arcane_sdk_init_game` has not succeeded. On failure the client keeps its previous state.
 
 ### `arcane_sdk_shutdown`
 
@@ -91,7 +85,7 @@ Ends the play session — reporting the final playtime with a 2-second timeout �
 void arcane_sdk_frame(void);
 ```
 
-Counts one rendered frame, for FPS sampling. Call it once per frame from the render loop: outside a sampling window it is a relaxed atomic load, inside one it adds a relaxed increment. Does nothing before `arcane_sdk_init` succeeds, and cannot fail.
+Counts one rendered frame, for FPS sampling. Call it once per frame from the render loop: outside a sampling window it is a relaxed atomic load, inside one it adds a relaxed increment. Does nothing before `arcane_sdk_init_game` succeeds, and cannot fail.
 
 ### `arcane_sdk_set_graphics`
 
@@ -206,7 +200,7 @@ Migration: before this version, a missing slot returned `-4` with an empty last 
 `arcane_sdk_session_json` writes the [play session](/concepts/session) state:
 
 ```c
-char json[256];
+char json[512];
 if (arcane_sdk_session_json(json, sizeof(json)) > 0) {
   /* {"session_id":"…","tracking":"active","played_seconds":1830,
       "fps_sampling":true,"samples_taken":6,"last_fps_avg":59.8,
@@ -314,7 +308,7 @@ if (arcane_sdk_net_events_json(json, sizeof(json)) > 0) {
 
 Types: `peer_connected` (`peer`, `user_id`, `route`, `is_host`), `quality` (`peer`, `user_id`, `route`, `rtt_ms`, `loss_pct`, `jitter_ms`, the two times `null` until measured), `peer_disconnected` (`peer`, `user_id`, `reason`), `relay_refused` (`peer`, `user_id`) and `closed` (`reason`). Drained only once the JSON is in your buffer, like the lobby events.
 
-Buffer sizing: user ids and device hashes fit comfortably in 64 bytes; allow 256 for the session JSON, 512 for `err_buf`, 1024 for the error JSON, 8 for a join code, and size the achievement, friends and lobby JSON to your title (a few hundred bytes per entry, plus your payloads at 4/3 their raw size once base64-encoded). A short buffer is never a silent truncation — you get `-3` and an empty string.
+Buffer sizing: user ids and device hashes fit comfortably in 64 bytes; allow 512 for the session JSON, 512 for `err_buf`, 1024 for the error JSON, 8 for a join code, and size the achievement, friends and lobby JSON to your title (a few hundred bytes per entry, plus your payloads at 4/3 their raw size once base64-encoded). A short buffer is never a silent truncation — you get `-3` and an empty string.
 
 ## Example
 
@@ -324,7 +318,7 @@ Buffer sizing: user ids and device hashes fit comfortably in 64 bytes; allow 256
 
 int boot(void) {
   char err[512];
-  int rc = arcane_sdk_init(err, sizeof(err));
+  int rc = arcane_sdk_init_game("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413", err, sizeof(err));
 
   if (rc == ARCANE_ERR_SDK) {
     fprintf(stderr, "arcane: %s\n", err);   /* "not_owned: … — Buy it on …" */

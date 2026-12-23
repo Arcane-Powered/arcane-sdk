@@ -49,7 +49,7 @@ namespace ArcanePowered.Editor
                 EditorGUILayout.HelpBox(
                     "No settings asset yet. The defaults apply: the SDK initialises before the first scene, " +
                     "counts frames, pumps lobby events and shuts down on quit.\n\n" +
-                    "Create one to change that, and to set the game id the Editor runs under.",
+                    "Create one to change that.",
                     MessageType.Info);
 
                 if (GUILayout.Button("Create settings asset"))

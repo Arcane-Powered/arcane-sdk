@@ -1,6 +1,6 @@
 //! Manual check against a real Arcane desktop app.
 //!
-//! `ARCANE_GAME_ID=<uuid> cargo run --example client_init`
+//! `cargo run --example client_init -- <game id>`
 
 use std::process::ExitCode;
 use std::thread;
@@ -9,7 +9,8 @@ use std::time::Duration;
 use arcane_sdk::ArcaneClient;
 
 fn main() -> ExitCode {
-    match ArcaneClient::init() {
+    let game_id = std::env::args().nth(1).unwrap_or_default();
+    match ArcaneClient::init(&game_id) {
         Ok(client) => {
             println!("ownership   {}", client.ownership());
             println!("owned       {}", client.is_owned());

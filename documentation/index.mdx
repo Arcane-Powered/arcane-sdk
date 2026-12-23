@@ -13,7 +13,7 @@ For launch, you do two things:
 1. Link the SDK
 2. Build an `ArcaneClient`
 
-That is the default path. You pass nothing to `init`: Arcane Powered hands your game process the **game id** of your title in `ARCANE_GAME_ID` and the signed-in account in `ARCANE_USER_ID` when it launches the game. Building the client *is* the ownership check — unless the title has DRM off, in which case the desktop app provides a signed `drm: false` ticket and init succeeds with `DrmDisabled`. When a ticket is missing or expired, init asks the Arcane desktop app to refresh (and may open Arcane). You do not wire a separate ownership step.
+That is the default path. You pass `init` the **game id** of your title. Arcane Powered gives your game process the signed-in account in `ARCANE_USER_ID` when it launches the game. Building the client *is* the ownership check: init asks the Arcane desktop app first (opening it if needed), and uses the cached ticket only when the app answers that the cloud is unreachable. A title with DRM off needs a signed `drm: false` ticket, and init then succeeds with `DrmDisabled`. You do not wire a separate ownership step.
 
 The client then holds what your game needs for the rest of the session — the signed-in `user_id`, that `game_id`, the ownership status, the device fingerprint — so nothing downstream has to pass the id around.
 
@@ -25,7 +25,7 @@ The client then holds what your game needs for the rest of the session — the s
     Lifecycle, what is cached, and when to refresh.
   </Card>
   <Card title="Local development" icon="laptop-code" href="/concepts/local-development">
-    Run your game outside the launcher, with the ids set by hand.
+    Run your game outside the launcher.
   </Card>
   <Card title="Ownership" icon="shield" href="/concepts/ownership">
     What init does by default, and when DRM is skipped.
@@ -46,4 +46,4 @@ The client then holds what your game needs for the rest of the session — the s
 
 ## Game id
 
-Each title has a **game id** in the portal. Arcane Powered passes it to your game in `ARCANE_GAME_ID`; you never pass it to `init`. See [Ownership](/concepts/ownership#game-id).
+Each title has a **game id** in the portal. Write it in your code and pass it to `init`. See [Ownership](/concepts/ownership#game-id).

@@ -20,7 +20,7 @@ namespace ArcanePowered
             get { return _instance != null; }
         }
 
-        /// <summary>False when <see cref="ArcaneSettings.AutoInitialize"/> is off.</summary>
+        /// <summary>False when no game was declared.</summary>
         public static bool AutoInitializeRan { get; private set; }
 
         /// <summary>Why auto-init failed, or null. Read it from your first scene.</summary>
@@ -47,34 +47,46 @@ namespace ArcanePowered
             AutoInitializeRan = false;
             InitializationError = null;
 
+            string gameId = Arcane.TakeDeclaredGame();
             ArcaneSettings settings = ArcaneSettings.Instance;
 
-            if (settings.AutoInitialize)
+            if (settings.AutoInitialize || !string.IsNullOrEmpty(gameId))
             {
                 settings.ApplyEditorEnvironment();
-
-                ArcaneError error;
-                bool initialised = Arcane.DrmFreeDeclared
-                    ? Arcane.TryInitDrmFree(out error)
-                    : Arcane.TryInit(out error);
-
-                if (initialised)
-                {
-                    ArcaneError disconnected = Arcane.DrmFreeDeclared ? Arcane.DisconnectedReason : null;
-                    ArcaneLog.Info(disconnected == null
-                        ? "Initialised for game " + Arcane.GameId + " as " + Arcane.UserId + "."
-                        : "Running without Arcane: " + disconnected);
-                }
-                else
-                {
-                    InitializationError = error;
-                    ArcaneLog.Warning("Not initialised — " + error + ". Read ArcaneRuntime.InitializationError.");
-                }
-
-                AutoInitializeRan = true;
+                AutoInitialize(gameId);
             }
 
             Ensure();
+        }
+
+        private static void AutoInitialize(string gameId)
+        {
+            if (string.IsNullOrEmpty(gameId))
+            {
+                InitializationError = ArcaneError.Argument(
+                    "No game declared, so the SDK was not initialised.",
+                    "Add these two lines to a class of your game:\n" +
+                    "[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]\n" +
+                    "static void DeclareArcaneGame() => ArcanePowered.Arcane.DeclareGame(\"your-game-id\");");
+                ArcaneLog.Error(InitializationError.ToString());
+                return;
+            }
+
+            ArcaneError error;
+            if (Arcane.TryInit(gameId, out error))
+            {
+                ArcaneError disconnected = Arcane.DisconnectedReason;
+                ArcaneLog.Info(disconnected == null
+                    ? "Initialised for game " + Arcane.GameId + " as " + Arcane.UserId + "."
+                    : "Running without Arcane: " + disconnected);
+            }
+            else
+            {
+                InitializationError = error;
+                ArcaneLog.Warning("Not initialised — " + error + ". Read ArcaneRuntime.InitializationError.");
+            }
+
+            AutoInitializeRan = true;
         }
 
         private void Awake()

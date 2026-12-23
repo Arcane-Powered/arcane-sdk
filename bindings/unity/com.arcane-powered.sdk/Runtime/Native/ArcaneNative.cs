@@ -34,10 +34,7 @@ namespace ArcanePowered.Native
         private const CallingConvention Cdecl = CallingConvention.Cdecl;
 
         [DllImport(Lib, CallingConvention = Cdecl)]
-        internal static extern int arcane_sdk_init(byte[] err_buf, UIntPtr err_len);
-
-        [DllImport(Lib, CallingConvention = Cdecl)]
-        internal static extern int arcane_sdk_init_drm_free(byte[] err_buf, UIntPtr err_len);
+        internal static extern int arcane_sdk_init_game(byte[] game_id, byte[] err_buf, UIntPtr err_len);
 
         [DllImport(Lib, CallingConvention = Cdecl)]
         internal static extern int arcane_sdk_disconnected_reason_json(byte[] buf, UIntPtr len);

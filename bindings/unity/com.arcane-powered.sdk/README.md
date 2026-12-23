@@ -10,10 +10,9 @@ using ArcanePowered;
 void Start()
 {
     // The ownership check already ran, before this scene loaded.
-    ArcaneError error = ArcaneRuntime.InitializationError;
-    if (error != null && error.Code == ArcaneErrorCode.NotOwned)
+    if (!Arcane.IsInitialized)
     {
-        ShowStorePage();
+        ShowBlocked(ArcaneRuntime.InitializationError);
         return;
     }
 
@@ -32,8 +31,12 @@ void Start()
    from a clone of [arcane-sdk](https://github.com/Arcane-Powered/arcane-sdk).
    Then restart the Editor: a native library is loaded once per session.
 
-2. **Set the Editor game id** in **Project Settings ▸ Arcane Powered**. A shipped
-   build gets it from the launcher; nothing sets it for the Editor.
+2. **Declare your game id** in code, from the Arcane portal:
+
+   ```csharp
+   [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+   private static void DeclareArcaneGame() => Arcane.DeclareGame("your-game-id");
+   ```
 
 3. Run the **Arcane Powered desktop app**, signed in to an account that owns the
    title.
@@ -45,6 +48,13 @@ resolution and quality preset, pumps lobby events onto the main thread, and ends
 the play session on quit — and when you leave play mode, which the Editor
 otherwise treats as a game that never stopped. Every one of those is a checkbox
 in Project Settings.
+
+## Titles sold without DRM
+
+There is nothing to do: Arcane adds a proof file to the install folder. Without
+Arcane the game still runs, `Arcane.DisconnectedReason` says why, and online
+calls and saves fail. Keep your own local save. A copy sold outside Arcane has
+no proof file.
 
 ## Where to look next
 

@@ -1,5 +1,6 @@
 //! The desktop loopback path, against a stub server.
 
+use std::ffi::CString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -31,6 +32,10 @@ const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 // These env vars are process-global.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+fn c_game_id() -> std::ffi::CString {
+    std::ffi::CString::new(GAME_ID).unwrap()
+}
 
 fn sign_drm_off_jwt(user_id: &str, game_id: &str) -> String {
     let now = std::time::SystemTime::now()
@@ -302,7 +307,7 @@ fn a_refresh_that_reports_drm_off_without_a_signed_ticket_fails() {
     );
     stub.clear_tickets();
 
-    let err = ArcaneClient::init().expect_err("unsigned drm_enabled=false must not pass");
+    let err = ArcaneClient::init(GAME_ID).expect_err("unsigned drm_enabled=false must not pass");
     assert_eq!(err.code(), "ticket_missing");
 }
 
@@ -319,7 +324,7 @@ fn an_unsigned_refresh_user_id_cannot_override_the_signed_ticket_sub() {
         },
     );
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     assert_eq!(client.ownership(), OwnershipStatus::DrmDisabled);
     assert_eq!(client.user_id(), Some("user-from-health"));
@@ -330,7 +335,7 @@ fn an_unsigned_refresh_user_id_cannot_override_the_signed_ticket_sub() {
 fn the_c_abi_reports_the_game_id_init_was_given_before_any_refresh() {
     let _stub = Stub::start(HEALTHY, DRM_OFF);
 
-    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    assert_eq!(unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), std::ptr::null_mut(), 0) }, 0);
 
     let mut buf = [0 as c_char; 128];
     let written = unsafe { ffi::arcane_sdk_game_id(buf.as_mut_ptr(), buf.len()) };
@@ -358,7 +363,7 @@ fn a_desktop_error_body_maps_to_its_sdk_code() {
         },
     );
 
-    let err = ArcaneClient::init().expect_err("not owned");
+    let err = ArcaneClient::init(GAME_ID).expect_err("not owned");
 
     assert_eq!(err.code(), "not_owned");
     assert!(!err.is_retryable());
@@ -378,7 +383,7 @@ fn a_signed_out_desktop_is_reported_before_the_refresh_call() {
         },
     );
 
-    let err = ArcaneClient::init().expect_err("signed out");
+    let err = ArcaneClient::init(GAME_ID).expect_err("signed out");
 
     assert_eq!(err.code(), "not_authenticated");
     assert!(err.is_retryable());
@@ -397,7 +402,7 @@ fn an_unhealthy_desktop_is_reported_as_unavailable() {
         },
     );
 
-    let err = ArcaneClient::init().expect_err("unhealthy");
+    let err = ArcaneClient::init(GAME_ID).expect_err("unhealthy");
 
     assert_eq!(err.code(), "arcane_unavailable");
 }
@@ -415,7 +420,7 @@ fn an_unknown_desktop_error_code_keeps_the_original_in_context() {
         },
     );
 
-    let err = ArcaneClient::init().expect_err("region locked");
+    let err = ArcaneClient::init(GAME_ID).expect_err("region locked");
 
     assert_eq!(err.code(), "ticket_invalid");
     assert!(err
@@ -438,7 +443,7 @@ fn an_unreadable_error_body_still_names_the_status_and_url() {
         },
     );
 
-    let err = ArcaneClient::init().expect_err("bad gateway");
+    let err = ArcaneClient::init(GAME_ID).expect_err("bad gateway");
 
     let keys: Vec<&str> = err.context().iter().map(|(k, _)| k.as_str()).collect();
     assert!(keys.contains(&"http_status"));
@@ -461,7 +466,7 @@ fn a_session_that_cannot_start_never_fails_init() {
         }
     });
 
-    let client = ArcaneClient::init().expect("init succeeds on ownership alone");
+    let client = ArcaneClient::init(GAME_ID).expect("init succeeds on ownership alone");
     stub.wait_for("/session/start", 1);
 
     let session = client.session();
@@ -486,7 +491,7 @@ fn a_desktop_without_the_session_routes_leaves_init_alone() {
         }
     });
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     stub.wait_for("/session/start", 1);
 
     assert_eq!(client.session().tracking, TrackingState::Pending);
@@ -507,7 +512,7 @@ fn a_started_session_reports_active_and_the_player_sampling_setting() {
         }
     });
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     stub.wait_for("/session/start", 1);
     let session = await_active(&client);
 
@@ -540,7 +545,7 @@ fn an_unknown_session_triggers_a_new_start() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     stub.wait_for("/session/heartbeat", 1);
     let starts = stub.wait_for("/session/start", 2);
 
@@ -574,7 +579,7 @@ fn shutdown_ends_the_session_with_the_cumulative_seconds() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     stub.wait_for("/session/heartbeat", 1);
 
     let heartbeat = stub.matching("/session/heartbeat")[0].json();
@@ -614,7 +619,7 @@ fn a_cached_ticket_does_not_spare_the_desktop_a_refresh_at_launch() {
     });
     stub.write_drm_off_ticket("user-a");
 
-    let client = ArcaneClient::init().expect("the desktop confirmed DRM is off");
+    let client = ArcaneClient::init(GAME_ID).expect("the desktop confirmed DRM is off");
 
     assert_eq!(client.ownership(), OwnershipStatus::DrmDisabled);
     assert_eq!(client.user_id(), Some("user-a"));
@@ -651,7 +656,7 @@ fn an_offline_desktop_falls_back_to_the_cached_ticket() {
     });
     stub.write_drm_off_ticket("user-a");
 
-    let client = ArcaneClient::init().expect("the cached ticket answers for an offline desktop");
+    let client = ArcaneClient::init(GAME_ID).expect("the cached ticket answers for an offline desktop");
 
     assert_eq!(client.ownership(), OwnershipStatus::DrmDisabled);
     assert_eq!(client.user_id(), Some("user-a"));
@@ -671,7 +676,7 @@ fn a_refused_refresh_is_not_rescued_by_the_cache() {
     });
     stub.write_drm_off_ticket("user-a");
 
-    let err = ArcaneClient::init().expect_err("the cloud said no");
+    let err = ArcaneClient::init(GAME_ID).expect_err("the cloud said no");
 
     assert_eq!(err.code(), "not_owned");
 }
@@ -726,7 +731,7 @@ const UNLOCK_OK: Reply = Reply {
 fn listing_achievements_fills_the_cache_that_is_unlocked_reads() {
     let stub = achievement_stub(UNLOCK_OK, ACHIEVEMENTS);
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     assert_eq!(
         client.achievements().is_unlocked("first-blood"),
         None,
@@ -773,7 +778,7 @@ fn unlocking_reports_an_already_unlocked_achievement_as_a_success() {
         ACHIEVEMENTS,
     );
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     let unlock = client.achievements().unlock("first-blood").expect("unlock");
 
     assert_eq!(unlock.key, "first-blood");
@@ -799,7 +804,7 @@ fn a_queued_unlock_is_a_success_and_updates_the_cache() {
         ACHIEVEMENTS,
     );
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     client.achievements().list().expect("list");
     assert_eq!(client.achievements().is_unlocked("boss-01"), Some(false));
 
@@ -824,7 +829,7 @@ fn an_unknown_achievement_is_its_own_error_code() {
         ACHIEVEMENTS,
     );
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     let err = client
         .achievements()
         .unlock("not-in-the-portal")
@@ -846,7 +851,7 @@ fn a_desktop_without_the_achievement_routes_degrades_to_feature_unavailable() {
     };
     let _stub = achievement_stub(bare_404, bare_404);
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let listed = client.achievements().list().expect_err("no route");
     assert_eq!(listed.code(), "feature_unavailable");
@@ -864,7 +869,7 @@ fn a_desktop_without_the_achievement_routes_degrades_to_feature_unavailable() {
 fn an_invalid_key_fails_before_any_request_is_sent() {
     let stub = achievement_stub(UNLOCK_OK, ACHIEVEMENTS);
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     let too_long = "a".repeat(65);
     for key in [
         "",
@@ -894,7 +899,7 @@ fn a_json_404_with_a_code_this_sdk_does_not_know_is_still_feature_unavailable() 
     };
     let _stub = achievement_stub(not_found, not_found);
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     assert_eq!(
         client.achievements().list().expect_err("no route").code(),
@@ -913,7 +918,7 @@ fn a_json_404_with_a_code_this_sdk_does_not_know_is_still_feature_unavailable() 
 #[test]
 fn offline_only_mode_refuses_both_achievement_calls_without_a_request() {
     let stub = achievement_stub(UNLOCK_OK, ACHIEVEMENTS);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     std::env::set_var("ARCANE_OFFLINE_ONLY", "1");
 
@@ -951,7 +956,7 @@ fn the_c_abi_singleton_sees_the_cache_filled_through_its_clone() {
         ACHIEVEMENTS,
     );
 
-    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    assert_eq!(unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), std::ptr::null_mut(), 0) }, 0);
     assert_eq!(
         unsafe { ffi::arcane_sdk_achievement_is_unlocked(c"first-blood".as_ptr()) },
         -4,
@@ -992,7 +997,7 @@ fn a_key_the_desktop_rejects_is_reported_as_an_invalid_argument() {
         ACHIEVEMENTS,
     );
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     let err = client
         .achievements()
         .unlock("first-blood")
@@ -1030,7 +1035,7 @@ fn friends_stub(friends: Reply) -> Stub {
 fn listing_friends_marks_the_ones_playing_this_title() {
     let stub = friends_stub(FRIENDS);
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     assert_eq!(client.game_id(), GAME_ID);
 
     let list = client.friends().list().expect("list");
@@ -1062,7 +1067,7 @@ fn a_stale_friend_list_is_a_success_that_says_so() {
                   "playing_game_id":"7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34"}],"stale":true}"#,
     });
 
-    let list = ArcaneClient::init()
+    let list = ArcaneClient::init(GAME_ID)
         .expect("init")
         .friends()
         .list()
@@ -1080,7 +1085,7 @@ fn friends_playing_another_title_are_never_in_game() {
                   "playing_game_id":"another-game"}],"stale":false}"#,
     });
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     assert_eq!(client.game_id(), GAME_ID);
 
     let list = client.friends().list().expect("list");
@@ -1096,7 +1101,7 @@ fn a_signed_out_desktop_fails_the_friend_list_with_not_authenticated() {
         body: r#"{"error":"not_authenticated","message":"nobody is signed in"}"#,
     });
 
-    let err = ArcaneClient::init()
+    let err = ArcaneClient::init(GAME_ID)
         .expect("init")
         .friends()
         .list()
@@ -1113,7 +1118,7 @@ fn a_desktop_without_the_friends_route_degrades_to_feature_unavailable() {
         body: "Not Found",
     });
 
-    let err = ArcaneClient::init()
+    let err = ArcaneClient::init(GAME_ID)
         .expect("init")
         .friends()
         .list()
@@ -1126,7 +1131,7 @@ fn a_desktop_without_the_friends_route_degrades_to_feature_unavailable() {
 #[test]
 fn offline_only_mode_refuses_the_friend_list_without_a_request() {
     let stub = friends_stub(FRIENDS);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     std::env::set_var("ARCANE_OFFLINE_ONLY", "1");
 
@@ -1151,7 +1156,7 @@ fn offline_only_mode_refuses_the_friend_list_without_a_request() {
 fn the_c_abi_writes_the_friend_list_as_json() {
     let _stub = friends_stub(FRIENDS);
 
-    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    assert_eq!(unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), std::ptr::null_mut(), 0) }, 0);
 
     let mut buf = [0 as c_char; 2048];
     let written = unsafe { ffi::arcane_sdk_friends_json(buf.as_mut_ptr(), buf.len()) };
@@ -1178,7 +1183,7 @@ fn the_c_abi_writes_the_friend_list_as_json() {
 #[test]
 fn two_list_calls_make_two_requests_because_the_sdk_caches_nothing() {
     let stub = friends_stub(FRIENDS);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let first = client.friends().list().expect("first list");
     let second = client.friends().list().expect("second list");
@@ -1204,7 +1209,7 @@ const AWKWARD_FRIEND: Reply = Reply {
 fn the_c_abi_escapes_a_pseudo_that_carries_json_metacharacters() {
     let _stub = friends_stub(AWKWARD_FRIEND);
 
-    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    assert_eq!(unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), std::ptr::null_mut(), 0) }, 0);
 
     let mut buf = [0 as c_char; 2048];
     assert!(unsafe { ffi::arcane_sdk_friends_json(buf.as_mut_ptr(), buf.len()) } > 0);
@@ -1281,7 +1286,7 @@ fn lobby_stub(lobby: Reply) -> Stub {
 #[test]
 fn creating_a_lobby_returns_the_object_with_its_join_code() {
     let stub = lobby_stub(LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let lobby = client
         .p2p()
@@ -1312,7 +1317,7 @@ fn creating_a_lobby_returns_the_object_with_its_join_code() {
 #[test]
 fn joining_by_code_uppercases_it_and_decodes_the_host_payload() {
     let stub = lobby_stub(LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let lobby = client
         .p2p()
@@ -1335,7 +1340,7 @@ fn joining_by_id_inviting_leaving_and_closing_hit_their_routes() {
         body: r#"{"lobby_id":"lobby-1","join_code":null,"host_user_id":"user-host",
                   "host_payload":"dWRwOi8vMTAuMC4wLjE6Nzc3Nw==","max_players":4,"members":[]}"#,
     });
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let lobby = client.p2p().join("lobby-1", b"me").expect("join by id");
     assert_eq!(
@@ -1393,7 +1398,7 @@ fn the_lobby_error_codes_map_from_their_desktop_bodies() {
     ] {
         let _stub = lobby_stub(reply);
 
-        let err = ArcaneClient::init()
+        let err = ArcaneClient::init(GAME_ID)
             .expect("init")
             .p2p()
             .join_by_code("K7P3QX", b"me")
@@ -1416,7 +1421,7 @@ fn a_desktop_without_the_lobby_routes_degrades_to_feature_unavailable() {
         body: "Not Found",
     });
 
-    let err = ArcaneClient::init()
+    let err = ArcaneClient::init(GAME_ID)
         .expect("init")
         .p2p()
         .create_lobby(4, Visibility::Code, b"me")
@@ -1429,7 +1434,7 @@ fn a_desktop_without_the_lobby_routes_degrades_to_feature_unavailable() {
 #[test]
 fn a_malformed_join_code_or_an_oversized_payload_fails_before_any_request() {
     let stub = lobby_stub(LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     for code in [
         "",
@@ -1468,7 +1473,7 @@ fn a_malformed_join_code_or_an_oversized_payload_fails_before_any_request() {
 #[test]
 fn offline_only_mode_refuses_the_lobby_calls_without_a_request() {
     let stub = lobby_stub(LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     std::env::set_var("ARCANE_OFFLINE_ONLY", "1");
 
@@ -1518,7 +1523,7 @@ fn the_launch_join_code_is_read_once_and_then_cached() {
             DRM_OFF
         }
     });
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     assert_eq!(
         client.p2p().launch_join_code().as_deref(),
@@ -1546,7 +1551,7 @@ fn the_launch_join_code_is_read_once_and_then_cached() {
 #[test]
 fn no_launch_context_is_not_a_failure() {
     let _stub = lobby_stub(LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     assert_eq!(client.p2p().launch_join_code(), None);
 }
@@ -1586,7 +1591,7 @@ fn lobby_events_are_polled_with_a_cursor_and_delivered_once() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     assert!(
         client.p2p().poll_events().is_empty(),
         "nothing has been polled yet"
@@ -1680,7 +1685,7 @@ fn friend_presence_is_live_once_subscribed_and_survives_a_desktop_restart() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     thread::sleep(Duration::from_millis(400));
     assert!(
         stub.matching("/v1/friends/events").is_empty(),
@@ -1731,7 +1736,7 @@ fn friend_presence_keeps_flowing_after_an_ownership_refresh() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    let mut client = ArcaneClient::init().expect("init");
+    let mut client = ArcaneClient::init(GAME_ID).expect("init");
     client.refresh().expect("refresh");
     client.friends().subscribe();
     stub.wait_for("after=7 ", 1);
@@ -1768,7 +1773,7 @@ fn a_desktop_without_the_presence_route_retires_the_feed_silently() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     client.friends().subscribe();
     stub.wait_for("/v1/friends/events", 1);
     thread::sleep(Duration::from_millis(500));
@@ -1812,7 +1817,7 @@ fn a_desktop_without_the_events_route_stops_polling_silently() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     assert_eq!(
         client.session().lobby_events,
         arcane_sdk::LobbyPollingState::Off
@@ -1852,7 +1857,7 @@ fn a_desktop_without_the_events_route_stops_polling_silently() {
 fn arming_wakes_the_session_thread_rather_than_waiting_out_its_tick() {
     let stub = lobby_stub(LOBBY);
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     assert!(
         stub.matching("/lobbies/events").is_empty(),
         "a game that never calls p2p() never polls: {:?}",
@@ -1868,7 +1873,7 @@ fn arming_wakes_the_session_thread_rather_than_waiting_out_its_tick() {
 fn the_c_abi_writes_a_lobby_as_json() {
     let _stub = lobby_stub(LOBBY);
 
-    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    assert_eq!(unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), std::ptr::null_mut(), 0) }, 0);
 
     let mut buf = [0 as c_char; 4096];
     let written = unsafe {
@@ -1950,7 +1955,7 @@ fn the_c_abi_keeps_the_events_queued_when_the_buffer_is_too_small() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    assert_eq!(unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), std::ptr::null_mut(), 0) }, 0);
 
     // `{"events":[]}` plus NUL.
     let mut tiny = [0 as c_char; 14];
@@ -2047,7 +2052,7 @@ fn a_transport_failure_does_not_cache_the_launch_join_code_away() {
             DRM_OFF
         }
     });
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     // A port nothing listens on.
     let live_port = std::env::var("ARCANE_SDK_PORT").expect("port");
@@ -2088,7 +2093,7 @@ fn a_desktop_without_the_launch_context_route_is_asked_once() {
             DRM_OFF
         }
     });
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     assert_eq!(client.p2p().launch_join_code(), None);
     assert_eq!(client.p2p().launch_join_code(), None);
@@ -2103,7 +2108,7 @@ fn a_desktop_without_the_launch_context_route_is_asked_once() {
 #[test]
 fn reading_a_lobby_maps_the_object_without_joining_it() {
     let stub = lobby_stub(LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let lobby = client.p2p().get_lobby("lobby-1").expect("get");
 
@@ -2130,7 +2135,7 @@ fn reading_a_lobby_maps_the_error_codes_too() {
     ] {
         let _stub = lobby_stub(reply);
 
-        let err = ArcaneClient::init()
+        let err = ArcaneClient::init(GAME_ID)
             .expect("init")
             .p2p()
             .get_lobby("lobby-1")
@@ -2168,7 +2173,7 @@ fn a_dropped_answer_delivers_one_resync_the_game_can_act_on() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     let collected = drain_events(&client, 2);
 
     assert_eq!(
@@ -2212,7 +2217,7 @@ fn the_c_abi_reads_a_lobby_and_renders_a_resync() {
     });
     std::env::set_var("ARCANE_SESSION_TICK_MS", "150");
 
-    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    assert_eq!(unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), std::ptr::null_mut(), 0) }, 0);
 
     let mut buf = [0 as c_char; 4096];
     let written =
@@ -2246,24 +2251,14 @@ fn the_c_abi_reads_a_lobby_and_renders_a_resync() {
 
 const BAD_GAME_ID: &str = "game/../../etc/passwd";
 
-fn context_of(err: &arcane_sdk::SdkError, key: &str) -> Option<String> {
-    err.context()
-        .iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v.clone())
-}
-
 #[test]
-fn init_without_the_game_id_env_never_reaches_the_desktop() {
+fn an_empty_game_id_never_reaches_the_desktop() {
     let stub = Stub::start(HEALTHY, DRM_OFF);
-    std::env::remove_var("ARCANE_GAME_ID");
 
-    let err = ArcaneClient::init().expect_err("nothing named a title");
+    let err = ArcaneClient::init("").expect_err("no title named");
 
-    assert_eq!(err.code(), "missing_game_id");
+    assert_eq!(err.code(), "invalid_game_id");
     assert!(!err.is_retryable());
-    assert_eq!(context_of(&err, "env").as_deref(), Some("ARCANE_GAME_ID"));
-    assert!(err.hint().expect("hint").contains("ARCANE_GAME_ID"));
     assert!(
         stub.requests().is_empty(),
         "nothing should be asked of the desktop: {:?}",
@@ -2272,11 +2267,10 @@ fn init_without_the_game_id_env_never_reaches_the_desktop() {
 }
 
 #[test]
-fn an_invalid_game_id_env_is_reported_as_invalid() {
+fn a_path_as_game_id_is_reported_as_invalid() {
     let stub = Stub::start(HEALTHY, DRM_OFF);
-    std::env::set_var("ARCANE_GAME_ID", BAD_GAME_ID);
 
-    let err = ArcaneClient::init().expect_err("the env holds a path");
+    let err = ArcaneClient::init(BAD_GAME_ID).expect_err("the id holds a path");
 
     assert_eq!(err.code(), "invalid_game_id");
     assert!(err.hint().is_some());
@@ -2284,31 +2278,32 @@ fn an_invalid_game_id_env_is_reported_as_invalid() {
 }
 
 #[test]
-fn the_c_abi_reports_a_missing_game_id_env() {
+fn the_c_abi_refuses_a_null_or_non_utf8_game_id() {
     let _stub = Stub::start(HEALTHY, DRM_OFF);
-    std::env::remove_var("ARCANE_GAME_ID");
     ffi::arcane_sdk_shutdown();
 
-    let mut err = [0 as c_char; 512];
-    let rc = unsafe { ffi::arcane_sdk_init(err.as_mut_ptr(), err.len()) };
+    for id in [std::ptr::null(), c"\xff".as_ptr()] {
+        let mut err = [0 as c_char; 512];
+        let rc = unsafe { ffi::arcane_sdk_init_game(id, err.as_mut_ptr(), err.len()) };
 
-    assert_eq!(rc, 2);
-    assert!(
-        read_c_string(&err).starts_with("missing_game_id:"),
-        "err_buf carries the code first: {}",
-        read_c_string(&err)
-    );
+        assert_eq!(rc, ffi::ARCANE_ERR_ARGUMENT);
+        assert!(
+            read_c_string(&err).starts_with("invalid_argument:"),
+            "err_buf carries the code first: {}",
+            read_c_string(&err)
+        );
+    }
     assert_eq!(ffi::arcane_sdk_is_initialized(), 0);
 }
 
 #[test]
-fn the_c_abi_reports_an_invalid_game_id_env() {
+fn the_c_abi_reports_an_invalid_game_id() {
     let _stub = Stub::start(HEALTHY, DRM_OFF);
-    std::env::set_var("ARCANE_GAME_ID", BAD_GAME_ID);
     ffi::arcane_sdk_shutdown();
 
+    let id = CString::new(BAD_GAME_ID).unwrap();
     let mut err = [0 as c_char; 512];
-    let rc = unsafe { ffi::arcane_sdk_init(err.as_mut_ptr(), err.len()) };
+    let rc = unsafe { ffi::arcane_sdk_init_game(id.as_ptr(), err.as_mut_ptr(), err.len()) };
 
     assert_eq!(rc, 2);
     assert!(read_c_string(&err).starts_with("invalid_game_id:"));
@@ -2354,7 +2349,7 @@ fn public_lobby_stub(search: Reply, metadata: Reply) -> Stub {
 #[test]
 fn a_public_lobby_is_created_with_its_metadata() {
     let stub = public_lobby_stub(SEARCH, LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     client
         .p2p()
@@ -2378,7 +2373,7 @@ fn a_public_lobby_is_created_with_its_metadata() {
 #[test]
 fn create_lobby_asks_for_close_and_a_lobby_without_the_field_reads_as_close() {
     let stub = public_lobby_stub(SEARCH, LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let lobby = client
         .p2p()
@@ -2393,7 +2388,7 @@ fn create_lobby_asks_for_close_and_a_lobby_without_the_field_reads_as_close() {
 #[test]
 fn searching_sends_the_filters_and_maps_the_summaries() {
     let stub = public_lobby_stub(SEARCH, LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let found = client
         .p2p()
@@ -2422,7 +2417,7 @@ fn searching_sends_the_filters_and_maps_the_summaries() {
 #[test]
 fn a_bad_filter_or_limit_never_reaches_the_desktop() {
     let stub = public_lobby_stub(SEARCH, LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let bad_key = client.p2p().search(&LobbyQuery {
         filters: vec![("Mode".into(), "coop".into())],
@@ -2442,7 +2437,7 @@ fn a_bad_filter_or_limit_never_reaches_the_desktop() {
 #[test]
 fn a_search_past_the_rate_limit_is_its_own_code() {
     let _stub = public_lobby_stub(SEARCH_RATE_LIMITED, LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let err = client
         .p2p()
@@ -2455,7 +2450,7 @@ fn a_search_past_the_rate_limit_is_its_own_code() {
 #[test]
 fn setting_metadata_patches_the_lobby_and_maps_not_host() {
     let stub = public_lobby_stub(SEARCH, LOBBY);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     client
         .p2p()
@@ -2472,7 +2467,7 @@ fn setting_metadata_patches_the_lobby_and_maps_not_host() {
     drop(stub);
 
     let _stub = public_lobby_stub(SEARCH, NOT_HOST);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     let err = client
         .p2p()
         .set_metadata("lobby-1", &[("map", "docks")])
@@ -2488,7 +2483,7 @@ fn every_call_carries_the_launch_token_and_bodyless_posts_are_json() {
                   "host_payload":"dWRwOi8vMTAuMC4wLjE6Nzc3Nw==","max_players":4,"members":[]}"#,
     });
     std::env::set_var("ARCANE_SDK_TOKEN", " launch-secret ");
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     client.p2p().get_lobby("lobby-1").expect("get");
     client.p2p().leave("lobby-1").expect("leave");
 
@@ -2527,7 +2522,7 @@ fn a_refused_launch_token_reads_as_arcane_unavailable() {
             DRM_OFF
         }
     });
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     let err = client.p2p().get_lobby("lobby-1").expect_err("refused");
     assert_eq!(err.code(), "arcane_unavailable");
 }
@@ -2625,7 +2620,7 @@ fn the_coop_network_attaches_and_carries_both_channels() {
 
     let fake = FakeNet::bind();
     let stub = net_stub(fake.opened());
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     client
         .net()
@@ -2719,7 +2714,7 @@ fn the_network_closes_with_the_reason_the_desktop_app_gives() {
 
     let fake = FakeNet::bind();
     let _stub = net_stub(fake.opened());
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
     client
         .net()
         .open("lobby-1", NetOptions::default())
@@ -2750,7 +2745,7 @@ fn an_oversized_message_is_refused_before_it_leaves_the_game() {
     use arcane_sdk::{Channel, Peer, MAX_UNRELIABLE_MESSAGE};
 
     let _stub = net_stub(DRM_OFF);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     let err = client
         .net()
@@ -2772,7 +2767,7 @@ fn the_net_error_codes_map_from_their_desktop_bodies() {
         ("401 Unauthorized", r#"{"error":"sdk_token_required","message":"no"}"#, "arcane_unavailable"),
     ] {
         let _stub = net_stub(Reply { status, body });
-        let client = ArcaneClient::init().expect("init");
+        let client = ArcaneClient::init(GAME_ID).expect("init");
         let err = client
             .net()
             .open("lobby-1", NetOptions::default())
@@ -2784,7 +2779,7 @@ fn the_net_error_codes_map_from_their_desktop_bodies() {
 #[test]
 fn closing_a_network_that_was_never_opened_makes_no_request() {
     let stub = net_stub(DRM_OFF);
-    let client = ArcaneClient::init().expect("init");
+    let client = ArcaneClient::init(GAME_ID).expect("init");
 
     client.net().close();
 
@@ -2795,7 +2790,7 @@ fn closing_a_network_that_was_never_opened_makes_no_request() {
 fn the_c_abi_reports_an_empty_receive_queue_and_no_events() {
     let _stub = net_stub(DRM_OFF);
     let mut err = [0 as c_char; 512];
-    let rc = unsafe { ffi::arcane_sdk_init(err.as_mut_ptr(), err.len()) };
+    let rc = unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), err.as_mut_ptr(), err.len()) };
     assert_eq!(rc, ffi::ARCANE_OK, "{}", read_c_string(&err));
 
     let mut peer = 0u16;
@@ -2847,7 +2842,7 @@ fn the_c_abi_tells_a_missing_save_slot_from_a_failed_read() {
         status: "404 Not Found",
         body: r#"{"ok":false,"error":"slot_not_found","message":"No such slot."}"#,
     });
-    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    assert_eq!(unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), std::ptr::null_mut(), 0) }, 0);
     let slot = std::ffi::CString::new("slot-1").unwrap();
     let mut buf = [0u8; 16];
     let mut out_size = 99usize;
@@ -2863,7 +2858,7 @@ fn the_c_abi_tells_a_missing_save_slot_from_a_failed_read() {
         status: "500 Internal Server Error",
         body: r#"{"ok":false,"error":"internal","message":"boom"}"#,
     });
-    assert_eq!(unsafe { ffi::arcane_sdk_init(std::ptr::null_mut(), 0) }, 0);
+    assert_eq!(unsafe { ffi::arcane_sdk_init_game(c_game_id().as_ptr(), std::ptr::null_mut(), 0) }, 0);
     let rc = unsafe {
         ffi::arcane_sdk_saves_read(slot.as_ptr(), buf.as_mut_ptr(), buf.len(), &mut out_size)
     };

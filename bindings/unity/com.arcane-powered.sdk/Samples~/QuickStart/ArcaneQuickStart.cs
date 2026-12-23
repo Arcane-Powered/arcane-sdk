@@ -5,6 +5,9 @@ using UnityEngine;
 /// <summary>The runtime already ran the ownership check; read <see cref="ArcaneRuntime.InitializationError"/>.</summary>
 public sealed class ArcaneQuickStart : MonoBehaviour
 {
+    private const string Placeholder = "your-game-id";
+    private static readonly string GameId = Placeholder;
+
     [SerializeField]
     [Tooltip("An achievement key from the Arcane portal, unlocked with the button below.")]
     private string achievementKey = "first-blood";
@@ -12,6 +15,15 @@ public sealed class ArcaneQuickStart : MonoBehaviour
     private string _status = "…";
     private ArcaneAchievement[] _achievements;
     private bool _disconnected;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void DeclareArcaneGame()
+    {
+        if (GameId != Placeholder)
+        {
+            Arcane.DeclareGame(GameId);
+        }
+    }
 
     private void Start()
     {
@@ -34,7 +46,7 @@ public sealed class ArcaneQuickStart : MonoBehaviour
 
         if (error == null)
         {
-            _status = "Not initialised yet — call Arcane.Init() when your boot flow is ready.";
+            _status = "Not initialised yet — call Arcane.Init(gameId) when your boot flow is ready.";
             return;
         }
 
@@ -48,9 +60,6 @@ public sealed class ArcaneQuickStart : MonoBehaviour
                 break;
             case ArcaneErrorCode.NotAuthenticated:
                 _status = "Sign in to the Arcane Powered desktop app, then retry.";
-                break;
-            case ArcaneErrorCode.MissingGameId:
-                _status = "No game id. In the Editor, set one in Project Settings ▸ Arcane Powered.";
                 break;
             default:
                 _status = error.Message;
@@ -125,7 +134,7 @@ public sealed class ArcaneQuickStart : MonoBehaviour
     private void Retry()
     {
         ArcaneError error;
-        _status = Arcane.TryInit(out error)
+        _status = Arcane.TryInit(GameId, out error)
             ? "Signed in as " + Arcane.UserId
             : error.Message;
     }

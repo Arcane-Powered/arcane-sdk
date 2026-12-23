@@ -1,5 +1,6 @@
 //! Offline ownership ticket verification.
 
+#[cfg(feature = "dev-overrides")]
 use std::fs;
 
 use jsonwebtoken::errors::ErrorKind;
@@ -9,12 +10,13 @@ use serde::Deserialize;
 
 use crate::device::{device_hashes, live_machine_hash, now_unix, short_hashes, CachedTicketFile};
 use crate::error::{OwnershipStatus, SdkError};
-use crate::paths::{jwks_path, resolve_ticket};
+use crate::paths::resolve_ticket;
 
-const ISS: &str = "arcane-drm";
+pub(crate) const ISS: &str = "arcane-drm";
 const AUD: &str = "arcane-game-sdk";
 const CLOCK_SKEW_SECS: i64 = 300;
 const PINNED_JWKS_JSON: Option<&str> = option_env!("ARCANE_PINNED_DRM_JWKS_JSON");
+const PRODUCTION_JWKS_JSON: &str = r#"{"keys":[{"kty":"EC","x":"mfNL8upEknQAYFTo7YwfzJ-CmcbYz7OGl3oE0TvbBzU","y":"x7mG03xNVh0Z_i1OEG60iw8ly3bh8RJSJtCh3MlELbc","crv":"P-256","kid":"drm-prod-1","alg":"ES256","use":"sig"}]}"#;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
@@ -78,31 +80,36 @@ struct Jwks {
     keys: Vec<serde_json::Value>,
 }
 
-fn load_decoding_key(kid: Option<&str>) -> Result<DecodingKey, SdkError> {
+/// Never read the player's disk here outside `dev-overrides`: a forged key would open any title.
+fn trusted_jwks() -> Result<(String, String), SdkError> {
+    if let Some(pinned) = PINNED_JWKS_JSON.filter(|s| !s.trim().is_empty()) {
+        return Ok(("pinned_jwks".to_string(), pinned.to_string()));
+    }
+    #[cfg(feature = "dev-overrides")]
+    {
+        let path = crate::paths::jwks_path()?;
+        if path.exists() {
+            let content = fs::read_to_string(&path).map_err(|e| {
+                SdkError::ticket_invalid(format!("Could not read jwks.json: {e}"))
+                    .with_context("path", path.display())
+            })?;
+            return Ok((path.display().to_string(), content));
+        }
+    }
+    Ok(("built_in_jwks".to_string(), PRODUCTION_JWKS_JSON.to_string()))
+}
+
+pub(crate) fn load_decoding_key(kid: Option<&str>) -> Result<DecodingKey, SdkError> {
     let kid = kid.map(str::trim).filter(|k| !k.is_empty()).ok_or_else(|| {
         SdkError::ticket_invalid("The ticket header is missing a signing key id (`kid`).")
             .with_hint("Refresh via Arcane desktop to obtain a newly signed ticket.")
     })?;
 
-    let (source_label, raw) = match PINNED_JWKS_JSON.filter(|s| !s.trim().is_empty()) {
-        Some(pinned) => ("pinned_jwks".to_string(), pinned.to_string()),
-        None => {
-            let path = jwks_path()?;
-            let content = fs::read_to_string(&path).map_err(|e| {
-                SdkError::ticket_invalid(format!("The local JWKS verification keys are missing: {e}"))
-                    .with_hint(
-                        "Open the Arcane desktop app once while online — it downloads jwks.json \
-                         alongside the ticket.",
-                    )
-                    .with_context("path", path.display())
-            })?;
-            (path.display().to_string(), content)
-        }
-    };
+    let (source_label, raw) = trusted_jwks()?;
 
     let jwks: Jwks = serde_json::from_str(&raw).map_err(|e| {
         SdkError::ticket_invalid(format!("The JWKS verification keys are not valid JSON: {e}"))
-            .with_hint("Delete jwks.json and let Arcane desktop re-download it.")
+            .with_hint("Check the keys this build was compiled with.")
             .with_context("source", &source_label)
     })?;
 
@@ -112,9 +119,9 @@ fn load_decoding_key(kid: Option<&str>) -> Result<DecodingKey, SdkError> {
         .find(|k| k.get("kid").and_then(|v| v.as_str()) == Some(kid))
         .ok_or_else(|| {
             SdkError::ticket_invalid(
-                "The ticket was signed with a key that is not in the trusted JWKS.",
+                "The ticket was signed with a key this build does not trust.",
             )
-            .with_hint("Refresh online via Arcane desktop to pick up rotated signing keys.")
+            .with_hint("The game needs an update to trust the current signing key.")
             .with_context("kid", kid)
             .with_context("source", &source_label)
         })?;
@@ -126,7 +133,7 @@ fn load_decoding_key(kid: Option<&str>) -> Result<DecodingKey, SdkError> {
         return Err(SdkError::ticket_invalid(
             "The matching JWK is not a P-256 EC key for ES256 verification.",
         )
-        .with_hint("Refresh online via Arcane desktop to update verification keys.")
+        .with_hint("The game needs an update to get valid verification keys.")
         .with_context("kid", kid)
         .with_context("source", &source_label));
     }

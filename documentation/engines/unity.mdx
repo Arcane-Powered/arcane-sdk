@@ -16,10 +16,9 @@ public sealed class Boot : MonoBehaviour
     void Start()
     {
         // The ownership check already ran, before this scene loaded.
-        ArcaneError error = ArcaneRuntime.InitializationError;
-        if (error != null && error.Code == ArcaneErrorCode.NotOwned)
+        if (!Arcane.IsInitialized)
         {
-            ShowStorePage();
+            ShowBlocked(ArcaneRuntime.InitializationError);
             return;
         }
 
@@ -59,10 +58,15 @@ public sealed class Boot : MonoBehaviour
 
     That writes `Assets/Plugins/Arcane/<platform>/`, and the package's importer points each binary at the platform it was built for. Build the platform you work on first — that is the one the Editor loads — and add the others with `--target` before you ship.
   </Step>
-  <Step title="Set the game id for the Editor">
-    Nothing launches the Editor from a library, so fill in your title's game id under **Project Settings ▸ Arcane Powered**. The package puts it in the process environment before it initialises, where the SDK reads it.
+  <Step title="Declare your game id">
+    Write your title's game id in code:
 
-    A variable already set in the environment that started the Editor wins, so a launch profile still decides. See [Local development](/concepts/local-development) for the rest of the local setup — the desktop app must be running and signed in to an account that owns the title.
+    ```csharp
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void DeclareArcaneGame() => Arcane.DeclareGame("your-game-id");
+    ```
+
+    The id is not in the settings asset, which anyone can edit. A declared game is always checked. To start the SDK yourself, do not declare a game: call `Arcane.TryInit(gameId, out error)`. The desktop app must be running and signed in to an account that owns the title. See [Local development](/concepts/local-development).
   </Step>
   <Step title="Run">
     Enter play mode. **Tools ▸ Arcane Powered ▸ Log diagnostics** writes what the SDK can see — plugin, client, game id, account, ownership, session — to the console.
@@ -73,7 +77,7 @@ public sealed class Boot : MonoBehaviour
 
 `ArcaneRuntime` creates itself before the first scene loads. By default it:
 
-- calls `Arcane.Init()` — the ownership check — and leaves the result in `ArcaneRuntime.InitializationError`;
+- calls `Arcane.Init` with the declared id, the ownership check, and leaves the result in `ArcaneRuntime.InitializationError`;
 - calls `Arcane.Frame()` every frame, which is what [FPS sampling](/concepts/session) counts;
 - reports the resolution and quality preset, and again whenever they change;
 - drains the [lobby](/concepts/lobbies) event queue once a second and raises the `Arcane.Lobbies` events on the main thread;
@@ -89,7 +93,7 @@ Everything hangs off the static `Arcane` class.
 
 | Member | What it does |
 |--------|--------------|
-| `Arcane.TryInit(out error)` / `Init()` | Check [ownership](/concepts/ownership) and build the client |
+| `Arcane.TryInit(gameId, out error)` / `Init(gameId)` | Check [ownership](/concepts/ownership) and build the client |
 | `Arcane.IsOwned`, `Arcane.Ownership` | Ownership as of the last check |
 | `Arcane.UserId`, `GameId`, `DeviceHash` | Who and what this client is |
 | `Arcane.Session` | Playtime, FPS samples, and what the background thread is doing |
@@ -102,7 +106,7 @@ Everything hangs off the static `Arcane` class.
 
 ### Failures are values
 
-Every call that can fail has two forms: `TryX(out ArcaneError)` returns `false`, and `X()` throws `ArcaneException`. The boot path is written against the first, because [`not_owned`](/concepts/errors) is a normal outcome of an ownership check, not an exceptional one.
+Every call that can fail has two forms: `TryX(out ArcaneError)` returns `false`, and `X()` throws `ArcaneException`. At boot, block the game on any failure: `!Arcane.IsInitialized`. A disconnected DRM-free client is initialised, so it plays.
 
 `ArcaneError` carries the four parts the SDK documents: `Code` to branch on, `Message` you can show a player, and `Hint` plus `Context` for your logs. `Code` is an enum; a code added to the SDK after your copy of the package was built reads as `ArcaneErrorCode.Unknown` and keeps its wire string in `CodeName`, so logging is always right.
 
@@ -208,11 +212,11 @@ while ((length = Arcane.Net.Receive(buffer, out ushort peer, out ArcaneNetChanne
 
 ## Outside Arcane
 
-Started without the launcher — no `ARCANE_GAME_ID` and no Editor game id — the SDK stays inert: `ArcaneRuntime.InitializationError` reads `missing_game_id`, every call answers `not_initialized` or an empty value, and nothing throws or blocks. Whether the game then quits, shows a message or runs on is your decision. A failure inside the native library is caught at the C boundary and comes back as an `internal` error; it never takes the engine down.
+Without a declared id, the SDK is not initialised and logs the two lines to add. When the check fails, `ArcaneRuntime.InitializationError` says why, every call answers `not_initialized` or an empty value, and nothing throws. Block the game while `Arcane.IsInitialized` is false. A failure inside the native library is caught at the C boundary and comes back as an `internal` error.
 
-### A title sold without DRM
+## Titles sold without DRM
 
-Declare it with `Arcane.DeclareDrmFree()`, or call `Arcane.TryInitDrmFree` yourself; `Arcane.DisconnectedReason` then says why Arcane is not there. Only for a title whose DRM is off in the portal. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+There is nothing to do: Arcane adds a proof file to the install folder. Without Arcane the game still starts, `Arcane.DisconnectedReason` says why, and online calls and saves fail. Keep your own local save. A copy sold elsewhere than Arcane has no proof. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
 
 ## Samples and tests
 
@@ -223,6 +227,6 @@ The package ships two samples, importable from the Package Manager: **Quick star
 | What you see | What it means |
 |--------------|---------------|
 | `plugin_missing`, or "Native plugin: not loaded" in Project Settings | The binary is not in the project, or the Editor was not restarted after importing it |
-| `missing_game_id` | Nothing set `ARCANE_GAME_ID` — fill in the Editor game id in Project Settings |
+| `invalid_game_id` | The id in code is malformed, or is not the title Arcane launched |
 
 Full fixes for every code: [Errors](/concepts/errors).

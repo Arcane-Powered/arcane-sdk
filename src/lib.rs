@@ -3,7 +3,7 @@
 //! ```no_run
 //! use arcane_sdk::ArcaneClient;
 //!
-//! let client = ArcaneClient::init()?;
+//! let client = ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413")?;
 //! if client.is_owned() {
 //!     client.achievements().unlock("first-blood")?;
 //! }
@@ -21,6 +21,7 @@ mod friends;
 mod net;
 mod p2p;
 mod paths;
+mod proof;
 mod saves;
 mod session;
 mod ticket;

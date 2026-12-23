@@ -27,18 +27,14 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Arcane|Net")
 	FArcaneNetMessageDelegate OnNetMessage;
 
-	UFUNCTION(BlueprintCallable, Category = "Arcane")
-	bool TryInitialize(FArcaneError& OutError);
-
 	/**
-	 * Anyone can run a game that calls this: only for titles with DRM off in the portal.
-	 * Without Arcane: succeeds; achievement, friend, lobby, save calls and OpenNet fail (ArcaneUnavailable).
+	 * Write the id in code. A DRM-free title may start without Arcane: see GetDisconnectedReason.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Arcane")
-	bool TryInitializeDrmFree(FArcaneError& OutError);
+	bool TryInitialize(const FString& GameId, FArcaneError& OutError);
 
-	/** Makes startup use TryInitializeDrmFree (same warning). Call before Super::Init() in UGameInstance::Init. */
-	static void DeclareDrmFree();
+	/** Gives startup the game id. Game thread; call before Super::Init() in UGameInstance::Init. */
+	static void DeclareGame(const FString& GameId);
 
 	/** No error when connected. */
 	UFUNCTION(BlueprintPure, Category = "Arcane")

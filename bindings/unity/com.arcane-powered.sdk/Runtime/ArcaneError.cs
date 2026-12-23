@@ -56,9 +56,6 @@ namespace ArcanePowered
 
         NotFriends,
 
-        /// <summary><c>ARCANE_GAME_ID</c> unset: started outside Arcane.</summary>
-        MissingGameId,
-
         InvalidGameId,
 
         InvalidArgument,
@@ -192,7 +189,7 @@ namespace ArcanePowered
                 ArcaneErrorCode.NotInitialized,
                 "not_initialized",
                 "The Arcane SDK client is not initialised.",
-                "Call Arcane.Init() once at launch before reading client state.");
+                "Call Arcane.Init(gameId) once at launch before reading client state.");
         }
 
         internal static ArcaneError Argument(string message, string hint)
@@ -320,7 +317,6 @@ namespace ArcanePowered
                 case "lobby_full": return ArcaneErrorCode.LobbyFull;
                 case "lobby_closed": return ArcaneErrorCode.LobbyClosed;
                 case "not_friends": return ArcaneErrorCode.NotFriends;
-                case "missing_game_id": return ArcaneErrorCode.MissingGameId;
                 case "invalid_game_id": return ArcaneErrorCode.InvalidGameId;
                 case "invalid_argument": return ArcaneErrorCode.InvalidArgument;
                 case "ambiguous_session": return ArcaneErrorCode.AmbiguousSession;

@@ -12,7 +12,6 @@ enum class EArcaneErrorCode : uint8
 	PluginMissing,
 	NotInitialized,
 	InvalidArgument,
-	MissingGameId,
 	InvalidGameId,
 	TicketMissing,
 	TicketExpired,

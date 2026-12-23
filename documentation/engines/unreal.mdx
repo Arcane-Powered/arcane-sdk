@@ -29,9 +29,34 @@ void UMyGameInstance::StartArcane()
 }
 ```
 
-## A title sold without DRM
+## Starting the SDK
 
-Call `UArcaneSubsystem::DeclareDrmFree()` in your game instance's `Init`, before `Super::Init()`, and the subsystem starts with `TryInitializeDrmFree`; `GetDisconnectedReason` says why Arcane is not there. It takes one line of C++: a Blueprint-only project cannot declare it. Only for a title whose DRM is off in the portal. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+Declare your game id in your game instance's `Init`, before `Super::Init()`:
+
+```cpp
+void UMyGameInstance::Init()
+{
+    UArcaneSubsystem::DeclareGame(TEXT("your-game-id"));
+    Super::Init();
+}
+```
+
+Without it the subsystem does not initialise and logs one line. A Blueprint-only project calls `TryInitialize` with the id.
+
+Then block the game on any failure. A disconnected DRM-free client is initialised, so it plays.
+
+```cpp
+UArcaneSubsystem* Arcane = GetGameInstance()->GetSubsystem<UArcaneSubsystem>();
+if (!Arcane || !Arcane->IsInitialized())
+{
+    ShowBlocked();
+    return;
+}
+```
+
+## Titles sold without DRM
+
+There is nothing to do: Arcane adds a proof file to the install folder. Without Arcane the game still starts, `GetDisconnectedReason` says why, and online calls and saves fail. Keep your own local save. A copy sold elsewhere than Arcane has no proof. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
 
 ## Blueprints
 

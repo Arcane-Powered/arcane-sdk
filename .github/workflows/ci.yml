@@ -26,8 +26,8 @@ jobs:
       - name: cargo check
         run: cargo check --locked
 
-      - name: cargo test (lib, production defaults)
-        run: cargo test --locked --lib
+      - name: cargo test (production defaults)
+        run: cargo test --locked
 
       - name: cargo test (dev-overrides)
         run: cargo test --locked --features dev-overrides

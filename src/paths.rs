@@ -27,21 +27,19 @@ fn account_id_ok(user_id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-pub(crate) fn launch_game_id() -> Result<String, SdkError> {
-    let raw = env::var(GAME_ID_ENV).unwrap_or_default();
-    let game_id = raw.trim();
-    if game_id.is_empty() {
-        return Err(SdkError::missing_game_id(
-            "The game was not started by Arcane Powered, and ARCANE_GAME_ID is not set.",
-        )
-        .with_hint(
-            "Launch the game from the Arcane desktop app. For local development, set \
-             ARCANE_GAME_ID to your title's game id — see Local development.",
-        )
-        .with_context("env", GAME_ID_ENV));
+pub(crate) fn check_launched_game_id(game_id: &str) -> Result<(), SdkError> {
+    let raw = env::var_os(GAME_ID_ENV).unwrap_or_default();
+    let launched = raw.to_string_lossy();
+    let launched = launched.trim();
+    if launched.is_empty() || launched == game_id {
+        return Ok(());
     }
-    crate::client::validate_game_id(game_id)?;
-    Ok(game_id.to_string())
+    Err(SdkError::invalid_game_id(
+        "The game id passed to init is not the title Arcane launched.",
+    )
+    .with_hint("The id in your code is not the title Arcane launched.")
+    .with_context("game_id", game_id)
+    .with_context(GAME_ID_ENV, launched))
 }
 
 /// Only selects a ticket file, never proof: a malformed value is ignored.
@@ -80,6 +78,7 @@ pub(crate) fn device_file_path(user_id: &str) -> Result<PathBuf, SdkError> {
         .join(format!("{user_id}.json")))
 }
 
+#[cfg(feature = "dev-overrides")]
 pub(crate) fn jwks_path() -> Result<PathBuf, SdkError> {
     Ok(drm_data_root()?.join("jwks.json"))
 }

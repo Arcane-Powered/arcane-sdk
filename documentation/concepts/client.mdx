@@ -4,7 +4,7 @@ description: "One client built at launch, holding the state your game reads all 
 keywords: ["ArcaneClient", "init", "user_id", "game_id", "refresh", "lifecycle"]
 ---
 
-`ArcaneClient` is the SDK's entry point. You build one at launch — passing nothing — and read from it for the rest of the session.
+`ArcaneClient` is the SDK's entry point. You build one at launch — passing your game id — and read from it for the rest of the session.
 
 ## Why a client
 
@@ -12,8 +12,8 @@ The client resolves paths, reads the ticket, verifies the JWT and talks to the d
 
 | What | Accessor | Source |
 |------|----------|--------|
-| Game id | `game_id()` | the id Arcane Powered launched you with (`ARCANE_GAME_ID`) |
-| Signed-in account | `user_id()` | `ARCANE_USER_ID`, then the ticket file, `session.json`, or the desktop |
+| Game id | `game_id()` | the id you passed to `init` |
+| Signed-in account | `user_id()` | the verified ticket; none when disconnected |
 | Ownership | `ownership()` / `is_owned()` | the ownership check |
 | Device fingerprint | `device_hash()` | this machine, for this account |
 | Free-period copy | `is_trial()` | the ticket's `acc: "trial"` claim; its expiry is then the end of access |
@@ -29,8 +29,8 @@ The client resolves paths, reads the ticket, verifies the JWT and talks to the d
 ```rust
 use arcane_sdk::ArcaneClient;
 
-// Once, at launch. The game id comes from ARCANE_GAME_ID.
-let mut client = ArcaneClient::init()?;
+// Once, at launch, with your game id.
+let mut client = ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413")?;
 
 // For the rest of the session — free, reads memory.
 if client.is_owned() {
@@ -79,7 +79,7 @@ Native engines get the same client as a singleton, so nothing has to carry a han
 
 ```c
 char err[512];
-if (arcane_sdk_init(err, sizeof(err)) != 0) { /* handle */ }
+if (arcane_sdk_init_game("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413", err, sizeof(err)) != 0) { /* handle */ }
 
 char user_id[64];
 int written = arcane_sdk_user_id(user_id, sizeof(user_id));
@@ -96,11 +96,11 @@ arcane_sdk_lobby_create(4, ARCANE_LOBBY_FRIENDS_AND_CODE, "dWRwOi8v...", lobby, 
 arcane_sdk_shutdown();  /* ends the play session, then drops the client */
 ```
 
-Calling a getter before `arcane_sdk_init` returns `not_initialized` rather than a null or an empty string. Full signatures: [C ABI](/reference/c-abi).
+Calling a getter before `arcane_sdk_init_game` returns `not_initialized` rather than a null or an empty string. Full signatures: [C ABI](/reference/c-abi).
 
 ## Game id validation
 
-`init` reads `ARCANE_GAME_ID` and validates it **before any filesystem or network work**. An unset or empty variable gives `missing_game_id` — the game was not started by Arcane Powered. A value longer than 256 bytes, or containing anything outside ASCII letters, digits, `_`, `-` and `.`, gives `invalid_game_id` immediately, naming the offending character and its index.
+`init` validates the game id **before any filesystem or network work**. A value that is empty, longer than 256 bytes, or containing anything outside ASCII letters, digits, `_`, `-` and `.`, gives `invalid_game_id`, naming the offending character and its index. So does an id that differs from `ARCANE_GAME_ID`.
 
 What a game id is and why it is not a secret: [Ownership](/concepts/ownership#game-id).
 

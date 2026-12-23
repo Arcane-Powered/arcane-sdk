@@ -43,7 +43,7 @@ name = "loopback"
 required-features = ["dev-overrides"]
 
 [[test]]
-name = "drm_free"
+name = "one_init"
 required-features = ["dev-overrides"]
 
 [[test]]

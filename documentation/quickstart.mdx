@@ -1,13 +1,13 @@
 ---
 title: "Quickstart"
 description: "Link the Arcane SDK and build a client at launch."
-keywords: ["install", "quickstart", "ArcaneClient", "init", "ARCANE_GAME_ID", "launch environment"]
+keywords: ["install", "quickstart", "ArcaneClient", "init", "game id", "launch environment"]
 ---
 
-Link the SDK, build one client at launch, keep it for the session. That is the full default integration — you pass nothing to `init`, because Arcane Powered gives your process the ids it needs.
+Link the SDK, build one client at launch, keep it for the session. That is the full default integration: pass `init` your game id.
 
 <Tip>
-  **On Unity?** Follow [Unity](/engines/unity) instead: add the package, click **Tools ▸ Arcane Powered ▸ Install native plugins**, set the game id, press Play. About five minutes, and no Rust toolchain.
+  **On Unity?** Follow [Unity](/engines/unity) instead: add the package, click **Tools ▸ Arcane Powered ▸ Install native plugins**, declare the game id, press Play. About five minutes, and no Rust toolchain.
 </Tip>
 
 ## Prerequisites
@@ -25,7 +25,7 @@ To run your build outside the launcher, see [Local development](/concepts/local-
 
     ```toml Cargo.toml
     [dependencies]
-    arcane-sdk = "0.20"
+    arcane-sdk = "0.22"
     ```
 
     Engines (Unity / Unreal / C++): build the shared library, include `include/arcane_sdk.h`, and load the [C ABI](/reference/c-abi).
@@ -35,13 +35,14 @@ To run your build outside the launcher, see [Local development](/concepts/local-
     ```
   </Step>
   <Step title="Build the client at launch">
-    Call `init` with no arguments. It reads the game id from `ARCANE_GAME_ID` and checks ownership as part of building the client — there is no separate ownership call.
+    Call `init` with your title's [game id](/get-the-sdk). It checks ownership as part of building the client — there is no separate ownership call.
 
     ```rust
     use arcane_sdk::{ArcaneClient, SdkError};
 
     fn boot() -> Result<ArcaneClient, SdkError> {
-        let client = ArcaneClient::init()?;
+        // On any error, do not start the game.
+        let client = ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413")?;
         // Owned, or DRM is disabled for this title — either way, launch.
         Ok(client)
     }
@@ -49,8 +50,9 @@ To run your build outside the launcher, see [Local development](/concepts/local-
 
     ```c
     char err[512];
-    if (arcane_sdk_init(err, sizeof(err)) != 0) {
+    if (arcane_sdk_init_game("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413", err, sizeof(err)) != 0) {
       /* err is "code: message — hint (context…)" — see Errors */
+      return 1; /* any failure: do not start the game */
     }
     ```
   </Step>
@@ -59,7 +61,7 @@ To run your build outside the launcher, see [Local development](/concepts/local-
 
     ```rust
     client.user_id();          // Option<&str> — the signed-in Arcane account
-    client.game_id();          // &str — what Arcane Powered launched you with
+    client.game_id();          // &str — the id you passed
     client.is_owned();         // bool
     client.ownership();        // Owned | DrmDisabled
     client.device_hash();      // this machine, for this account
@@ -98,26 +100,16 @@ To run your build outside the launcher, see [Local development](/concepts/local-
   The client does not revalidate ownership on its own; call `refresh()` to re-check. See [Client](/concepts/client).
 </Note>
 
-## A title sold without DRM
+## Titles sold without DRM
 
-If DRM is off for your title in the Arcane portal, the files are the player's and the game must also start without Arcane, which `init` does not do. Call `init_drm_free` instead: it cannot fail, and leaves a disconnected client when Arcane is not there.
-
-```rust
-let client = ArcaneClient::init_drm_free();
-```
-
-```c
-arcane_sdk_init_drm_free(err, sizeof(err));
-```
-
-Do **not** use it for a title with DRM on: the game would run for anyone. Unity, Unreal, what a disconnected client answers, and why your saves need a local file of their own are in [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+There is nothing to do: Arcane adds a proof file to the install folder. Without Arcane the game still starts, with a disconnected client. Keep your own local save, because Arcane saves fail then. A copy sold elsewhere than Arcane has no proof. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
 
 ## Handle failures
 
 Every failure is an `SdkError` with a stable `code`, a player-facing `message`, a developer-facing `hint`, and a `context` naming the values involved.
 
 ```rust
-match ArcaneClient::init() {
+match ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413") {
     Ok(client) => start_game(client),
     Err(err) => {
         // One log line is enough to debug:
@@ -126,7 +118,7 @@ match ArcaneClient::init() {
         eprintln!("{err}");
 
         match err.code() {
-            "missing_game_id" => show_launch_from_arcane(err.message()),
+            "arcane_unavailable" => show_launch_from_arcane(err.message()),
             "not_owned" => show_store_prompt(err.message()),
             "network_required" | "not_authenticated" => show_retry(err.message()),
             _ => show_generic_error(err.message()),
@@ -135,7 +127,7 @@ match ArcaneClient::init() {
 }
 ```
 
-`missing_game_id` means the player started the executable directly rather than through Arcane Powered — tell them to launch the game from the desktop app. Use `err.is_retryable()` to decide whether a retry button makes sense. The full table is in [Errors](/concepts/errors).
+Use `err.is_retryable()` to decide whether a retry button makes sense. The full table is in [Errors](/concepts/errors).
 
 ## Next steps
 

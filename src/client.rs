@@ -10,6 +10,7 @@ use crate::error::{OwnershipStatus, SdkError};
 use crate::friends::{Friends, FriendsState};
 use crate::net::{Net, NetState};
 use crate::p2p::{P2p, P2pState};
+use crate::proof::{self, Proof};
 use crate::session::{Session, SessionSnapshot, TrackingState};
 use crate::ticket::{check_ownership_offline, OwnershipCheck};
 
@@ -20,11 +21,11 @@ pub const MAX_GAME_ID_LEN: usize = 256;
 pub(crate) fn validate_game_id(game_id: &str) -> Result<(), SdkError> {
     if game_id.is_empty() {
         return Err(SdkError::invalid_game_id("The game id is empty.")
-            .with_hint("Set ARCANE_GAME_ID to the game id shown for this title in the Arcane portal."));
+            .with_hint("Pass `init` the game id shown for this title in the Arcane portal."));
     }
     if game_id.len() > MAX_GAME_ID_LEN {
         return Err(SdkError::invalid_game_id("The game id is too long.")
-            .with_hint("Set ARCANE_GAME_ID to the game id from the Arcane portal, not a file path or a token.")
+            .with_hint("Pass `init` the game id from the Arcane portal, not a file path or a token.")
             .with_context("length", game_id.len())
             .with_context("max_length", MAX_GAME_ID_LEN));
     }
@@ -32,7 +33,7 @@ pub(crate) fn validate_game_id(game_id: &str) -> Result<(), SdkError> {
         return Err(SdkError::invalid_game_id(
             "The game id must not contain path traversal segments.",
         )
-        .with_hint("Set ARCANE_GAME_ID to the game id from the Arcane portal.")
+        .with_hint("Pass `init` the game id from the Arcane portal.")
         .with_context("game_id", game_id));
     }
     if let Some((index, bad)) = game_id
@@ -50,6 +51,12 @@ pub(crate) fn validate_game_id(game_id: &str) -> Result<(), SdkError> {
         .with_context("character", format!("{bad:?}")));
     }
     Ok(())
+}
+
+#[cfg(feature = "dev-overrides")]
+fn warn_dev_overrides() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| eprintln!("arcane-sdk: built with dev-overrides, do not ship"));
 }
 
 /// The game's session handle; clones share state, and the last one dropped ends the play session.
@@ -72,43 +79,49 @@ pub struct ArcaneClient {
 }
 
 impl ArcaneClient {
-    /// Verify ownership, open the play session and build the client. Call once, at launch.
-    /// Reads `ARCANE_GAME_ID` and `ARCANE_USER_ID`. Blocks, for tens of seconds if Arcane has to be started.
+    /// Verify ownership, open the play session and build the client. Call once, at launch,
+    /// with the title's game id written in your code. Blocks, for tens of seconds if Arcane has to be started.
+    ///
+    /// With a DRM-free proof, may return a disconnected client: see [`disconnected_reason`](ArcaneClient::disconnected_reason).
     ///
     /// ```no_run
-    /// let client = arcane_sdk::ArcaneClient::init()?;
+    /// let client = arcane_sdk::ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413")?;
     /// # Ok::<(), arcane_sdk::SdkError>(())
     /// ```
     ///
     /// # Errors
     ///
-    /// `missing_game_id`, `invalid_game_id`, `ticket_missing`, `ticket_expired`,
-    /// `ticket_invalid`, `device_mismatch`, `clock_rollback`, `not_owned`,
-    /// `network_required`, `not_authenticated`, `arcane_unavailable`,
-    /// `access_expired`, `not_released`, `demo_build_required`,
-    /// `ambiguous_session`, `internal`.
-    pub fn init() -> Result<Self, SdkError> {
-        let game_id = crate::paths::launch_game_id()?;
-        let client = Self::resolve_ownership(&game_id)?;
+    /// `invalid_game_id`, `ticket_missing`, `ticket_expired`, `ticket_invalid`,
+    /// `device_mismatch`, `clock_rollback`, `not_owned`, `network_required`,
+    /// `not_authenticated`, `arcane_unavailable`, `access_expired`, `not_released`,
+    /// `demo_build_required`, `ambiguous_session`, `internal`.
+    pub fn init(game_id: &str) -> Result<Self, SdkError> {
+        #[cfg(feature = "dev-overrides")]
+        warn_dev_overrides();
+        validate_game_id(game_id)?;
+        crate::paths::check_launched_game_id(game_id)?;
+        match proof::lookup(game_id) {
+            Proof::Valid => Ok(Self::start_drm_free(game_id)),
+            Proof::Absent => Self::start(game_id),
+            Proof::Invalid(why) => {
+                Self::start(game_id).map_err(|e| e.with_context("drm_free_proof", why))
+            }
+        }
+    }
+
+    fn start(game_id: &str) -> Result<Self, SdkError> {
+        let client = Self::resolve_ownership(game_id)?;
         client.session.begin(client.tracking_state());
         Ok(client)
     }
 
-    /// [`init`](ArcaneClient::init) for titles **sold without DRM**: runs for anyone, owner or not.
-    /// On any failure returns a disconnected client (see [`disconnected_reason`](ArcaneClient::disconnected_reason))
-    /// whose online calls fail and which never reconnects. Saves are unavailable then: keep a local save.
-    /// Never opens the deep link; waits about 1 s for a desktop app that is not listening.
-    pub fn init_drm_free() -> Self {
-        let game_id = match crate::paths::launch_game_id() {
-            Ok(game_id) => game_id,
-            Err(reason) => return Self::disconnected("", reason),
-        };
-        match Self::resolve_ownership_with(&game_id, refresh_ownership_via_running_desktop) {
+    fn start_drm_free(game_id: &str) -> Self {
+        match Self::resolve_ownership_with(game_id, refresh_ownership_via_running_desktop) {
             Ok(client) => {
                 client.session.begin(client.tracking_state());
                 client
             }
-            Err(reason) => Self::disconnected(&game_id, reason),
+            Err(reason) => Self::disconnected(game_id, reason),
         }
     }
 
@@ -205,7 +218,7 @@ impl ArcaneClient {
         Ok(status)
     }
 
-    /// Empty only on a disconnected client without a usable `ARCANE_GAME_ID`.
+    /// The id given to [`init`](ArcaneClient::init).
     pub fn game_id(&self) -> &str {
         &self.game_id
     }

@@ -167,7 +167,7 @@ fn a_signed_ticket_bound_to_the_published_fingerprint_resolves_as_owned() {
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
     fixture.write_ticket(&expected, 3600);
 
-    let client = ArcaneClient::init().expect("a valid ticket must resolve offline");
+    let client = ArcaneClient::init(GAME_ID).expect("a valid ticket must resolve offline");
 
     assert_eq!(client.ownership(), OwnershipStatus::Owned);
     assert_eq!(client.user_id(), Some(USER_ID));
@@ -187,7 +187,7 @@ fn a_ticket_carrying_acc_trial_reports_a_free_period_copy() {
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
     fixture.write_ticket_with_access(json!(expected), &expected, 3600, Some("trial"));
 
-    let client = ArcaneClient::init().expect("a trial ticket resolves offline");
+    let client = ArcaneClient::init(GAME_ID).expect("a trial ticket resolves offline");
 
     assert!(client.is_trial());
 }
@@ -199,7 +199,7 @@ fn a_purchased_copys_ticket_is_not_a_trial() {
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
     fixture.write_ticket(&expected, 3600);
 
-    assert!(!ArcaneClient::init().expect("owned").is_trial());
+    assert!(!ArcaneClient::init(GAME_ID).expect("owned").is_trial());
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn a_ticket_minted_for_another_fingerprint_is_a_device_mismatch() {
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
     fixture.write_ticket(&device_hash_of(other), 3600);
 
-    let err = ArcaneClient::init().expect_err("the ticket belongs to another key");
+    let err = ArcaneClient::init(GAME_ID).expect_err("the ticket belongs to another key");
 
     assert_eq!(err.code(), "device_mismatch");
 }
@@ -234,7 +234,7 @@ fn a_forged_signature_is_rejected_even_with_the_right_fingerprint() {
         .to_string(),
     );
 
-    let err = ArcaneClient::init().expect_err("a ticket we did not sign must not pass");
+    let err = ArcaneClient::init(GAME_ID).expect_err("a ticket we did not sign must not pass");
 
     assert_eq!(err.code(), "ticket_invalid");
 }
@@ -245,7 +245,7 @@ fn an_expired_ticket_is_reported_as_expired_not_as_a_mismatch() {
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
     fixture.write_ticket(&device_hash_of(ACCOUNT_KEY_FPR), -3600);
 
-    let err = ArcaneClient::init().expect_err("the ticket is past exp");
+    let err = ArcaneClient::init(GAME_ID).expect_err("the ticket is past exp");
 
     assert_eq!(err.code(), "ticket_expired");
     assert!(err.is_retryable());
@@ -260,7 +260,7 @@ fn a_dev_claim_that_is_a_list_is_matched_member_by_member() {
     // Ours is not first on purpose.
     fixture.write_ticket_claiming(json!([theirs, ours]), &ours, 3600);
 
-    let client = ArcaneClient::init().expect("one of the claimed fingerprints is ours");
+    let client = ArcaneClient::init(GAME_ID).expect("one of the claimed fingerprints is ours");
 
     assert_eq!(client.ownership(), OwnershipStatus::Owned);
     assert_eq!(
@@ -278,7 +278,7 @@ fn a_list_naming_only_other_fingerprints_is_still_a_mismatch() {
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
     fixture.write_ticket_claiming(json!([a, b]), &a, 3600);
 
-    let err = ArcaneClient::init().expect_err("none of the claimed fingerprints is ours");
+    let err = ArcaneClient::init(GAME_ID).expect_err("none of the claimed fingerprints is ours");
 
     assert_eq!(err.code(), "device_mismatch");
 }
@@ -289,7 +289,7 @@ fn an_empty_dev_claim_is_a_mismatch_rather_than_a_free_pass() {
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
     fixture.write_ticket_claiming(json!([]), &device_hash_of(ACCOUNT_KEY_FPR), 3600);
 
-    let err = ArcaneClient::init().expect_err("an empty claim binds the ticket to nothing");
+    let err = ArcaneClient::init(GAME_ID).expect_err("an empty claim binds the ticket to nothing");
 
     assert_eq!(err.code(), "device_mismatch");
 }
@@ -301,7 +301,7 @@ fn the_legacy_string_dev_claim_still_verifies() {
     fixture.write_device(&[ACCOUNT_KEY_FPR]);
     fixture.write_ticket_claiming(json!(ours), &ours, 3600);
 
-    let client = ArcaneClient::init().expect("a string claim is still a claim");
+    let client = ArcaneClient::init(GAME_ID).expect("a string claim is still a claim");
 
     assert_eq!(client.ownership(), OwnershipStatus::Owned);
     assert_eq!(client.device_hash(), ours);

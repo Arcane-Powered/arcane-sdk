@@ -142,25 +142,21 @@ int arcane_sdk_friends_json(char *buf,
 // An old desktop app shows as `"friend_events":"unavailable"` in `arcane_sdk_session_json`.
 int arcane_sdk_friends_subscribe(void);
 
-// Game id; `-4` when disconnected without `ARCANE_GAME_ID`.
+// The id given to `arcane_sdk_init_game`.
 // # Safety
 // `buf`: null or `len` writable bytes.
 int arcane_sdk_game_id(char *buf, size_t len);
 
-// Verify ownership and create the client. Call once at launch. Returns 0 or 2.
+// Verify ownership and create the client. Call once at launch with the title's game id written in your code.
+// Returns 0, 1 (`game_id` null or not UTF-8) or 2.
+// With a DRM-free proof, may return 0 disconnected: see `arcane_sdk_disconnected_reason_json`.
 // Blocks, for tens of seconds if Arcane has to be started.
 // # Safety
-// `err_buf`: null or `err_len` writable bytes.
-int arcane_sdk_init(char *err_buf, size_t err_len);
+// `game_id`: null or a NUL-terminated string. `err_buf`: null or `err_len` writable bytes.
 
-// `arcane_sdk_init` for titles sold without DRM: runs for anyone, owner or not. Returns 0 (2 on an internal failure).
-// Without Arcane the client is disconnected: online calls fail, see `arcane_sdk_disconnected_reason_json`.
-// Blocks.
-// # Safety
-// `err_buf`: null or `err_len` writable bytes.
-
-int arcane_sdk_init_drm_free(char *err_buf,
-                             size_t err_len);
+int arcane_sdk_init_game(const char *game_id,
+                         char *err_buf,
+                         size_t err_len);
 
 // 1 if a client exists, else 0.
 int arcane_sdk_is_initialized(void);

@@ -31,13 +31,13 @@ fn a_game_started_outside_arcane_stays_inert() {
     std::env::set_var("ARCANE_SDK_PORT", unused_port().to_string());
 
     let started = Instant::now();
-    let err = ArcaneClient::init().expect_err("nothing named a title");
-    assert_eq!(err.code(), "missing_game_id");
+    let err = ArcaneClient::init("").expect_err("nothing named a title");
+    assert_eq!(err.code(), "invalid_game_id");
 
     let mut err_buf = [0 as c_char; 512];
-    let rc = unsafe { ffi::arcane_sdk_init(err_buf.as_mut_ptr(), err_buf.len()) };
+    let rc = unsafe { ffi::arcane_sdk_init_game(c"".as_ptr(), err_buf.as_mut_ptr(), err_buf.len()) };
     assert_eq!(rc, ffi::ARCANE_ERR_SDK);
-    assert!(read_c_string(&err_buf).starts_with("missing_game_id:"));
+    assert!(read_c_string(&err_buf).starts_with("invalid_game_id:"));
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "init must fail fast, took {:?}",

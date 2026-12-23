@@ -19,6 +19,8 @@ k/rKqhYBgk+LxyHx9OlwZnXGNs+Ew+eGZUatvFi0TdCSkcb6an0Z5ZPD
 const PUBLIC_X: &str = "wVJ8bVORd6tZyom0zAuxczVyf74tp5P6yqoWAYJPi8c";
 const PUBLIC_Y: &str = "IfH06XBmdcY2z4TD54ZlRq28WLRN0JKRxvpqfRnlk8M";
 
+const GAME_ID: &str = "test-saves-game";
+
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn write_signed_drm_off(root: &std::path::Path, user_id: &str, game_id: &str) {
@@ -281,13 +283,13 @@ fn saves_round_trip_list_read_write_delete_status_flush() {
     let server = MockSavesServer::start();
 
     std::env::set_var("ARCANE_DRM_ROOT", dir.path());
-    std::env::set_var("ARCANE_GAME_ID", "test-saves-game");
+    std::env::set_var("ARCANE_GAME_ID", GAME_ID);
     std::env::set_var("ARCANE_USER_ID", "user-1");
     std::env::set_var("ARCANE_SDK_TOKEN", "tok-saves");
     std::env::set_var("ARCANE_SDK_PORT", server.port.to_string());
     std::env::remove_var("ARCANE_OFFLINE_ONLY");
 
-    let client = ArcaneClient::init().expect("init against mock loopback");
+    let client = ArcaneClient::init(GAME_ID).expect("init against mock loopback");
     let saves = client.saves();
 
     assert_eq!(saves.read("slot-1").unwrap(), None);
