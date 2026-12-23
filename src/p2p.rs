@@ -540,12 +540,22 @@ struct Incoming {
 pub struct P2p<'a> {
     game_id: &'a str,
     state: &'a P2pState,
+    disconnected: Option<&'a SdkError>,
 }
 
 impl<'a> P2p<'a> {
     pub(crate) fn new(game_id: &'a str, state: &'a P2pState) -> Self {
         state.arm();
-        Self { game_id, state }
+        Self {
+            game_id,
+            state,
+            disconnected: None,
+        }
+    }
+
+    pub(crate) fn disconnected_by(mut self, reason: Option<&'a SdkError>) -> Self {
+        self.disconnected = reason;
+        self
     }
 
     /// Open a lobby with this player as its host.
@@ -869,7 +879,7 @@ impl<'a> P2p<'a> {
         if let Some(code) = cached.as_ref() {
             return code.clone();
         }
-        if offline_only() {
+        if offline_only() || self.disconnected.is_some() {
             return None;
         }
 
@@ -933,6 +943,9 @@ impl<'a> P2p<'a> {
     }
 
     fn guard_offline(&self, action: &str) -> Result<(), SdkError> {
+        if let Some(reason) = self.disconnected {
+            return Err(SdkError::disconnected(reason));
+        }
         if !offline_only() {
             return Ok(());
         }

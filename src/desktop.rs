@@ -36,6 +36,7 @@ pub(crate) const SDK_TOKEN_ENV: &str = "ARCANE_SDK_TOKEN";
 const HEALTH_PATH: &str = "/v1/health";
 const POLL_INTERVAL: Duration = Duration::from_millis(400);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(25);
+const RUNNING_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) const GAMES_PATH_PREFIX: &str = "/v1/games";
 pub(crate) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -406,8 +407,12 @@ pub(crate) fn put_bytes_json<T: DeserializeOwned>(
 
 /// Probe whether the Arcane desktop SDK server is listening.
 pub(crate) fn probe_health() -> Result<HealthResponse, SdkError> {
+    probe_health_with(http_agent(DEFAULT_READ_TIMEOUT))
+}
+
+fn probe_health_with(agent: ureq::Agent) -> Result<HealthResponse, SdkError> {
     let url = format!("{}{HEALTH_PATH}", base_url());
-    let request = http_agent(DEFAULT_READ_TIMEOUT).get(&url);
+    let request = agent.get(&url);
     call_json_with_auth::<HealthResponse>(request, None, url, false).map_err(health_error)
 }
 
@@ -668,7 +673,23 @@ fn unknown_desktop_error(body: &SdkErrorBody) -> SdkError {
 /// Ask the desktop to refresh (or issue) an ownership ticket for `game_id`.
 pub(crate) fn refresh_ownership_via_desktop(game_id: &str) -> Result<(), SdkError> {
     let health = ensure_arcane_desktop(game_id)?;
+    refresh_ownership(game_id, &health)
+}
 
+/// [`refresh_ownership_via_desktop`] for a title that runs without Arcane: it
+/// never opens the deep link, and gives up after [`RUNNING_PROBE_TIMEOUT`] when
+/// the desktop app is not already listening.
+pub(crate) fn refresh_ownership_via_running_desktop(game_id: &str) -> Result<(), SdkError> {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(RUNNING_PROBE_TIMEOUT)
+        .timeout(RUNNING_PROBE_TIMEOUT)
+        .build();
+    let health = probe_health_with(agent)?;
+    refresh_ownership(game_id, &health)
+}
+
+fn refresh_ownership(game_id: &str, health: &HealthResponse) -> Result<(), SdkError> {
     if !health.ok {
         return Err(SdkError::arcane_unavailable(
             "Arcane desktop reported an unhealthy SDK server.",

@@ -10,6 +10,8 @@
 
 namespace
 {
+	std::atomic<bool> bDrmFreeDeclared{false};
+
 	constexpr int32 ArcaneOk = 0;
 	constexpr int32 ArcaneErrBufferTooSmall = -3;
 	constexpr int32 ArcaneErrNotFound = -5;
@@ -63,6 +65,17 @@ namespace
 		return FJsonSerializer::Deserialize(Reader, OutObj) && OutObj.IsValid();
 	}
 
+	FArcaneError ParseErrorObject(const TSharedPtr<FJsonObject>& Obj)
+	{
+		FArcaneError Err;
+		Obj->TryGetStringField(TEXT("code"), Err.CodeName);
+		Err.Code = FArcaneError::ParseCode(Err.CodeName);
+		Obj->TryGetStringField(TEXT("message"), Err.Message);
+		Obj->TryGetStringField(TEXT("hint"), Err.Hint);
+		Obj->TryGetBoolField(TEXT("retryable"), Err.bRetryable);
+		return Err;
+	}
+
 	FArcaneError ReadLastNativeErrorLocked(const FArcanePoweredModule& Mod)
 	{
 		FString RawJson;
@@ -82,13 +95,7 @@ namespace
 			return Err;
 		}
 
-		FArcaneError Err;
-		Obj->TryGetStringField(TEXT("code"), Err.CodeName);
-		Err.Code = FArcaneError::ParseCode(Err.CodeName);
-		Obj->TryGetStringField(TEXT("message"), Err.Message);
-		Obj->TryGetStringField(TEXT("hint"), Err.Hint);
-		Obj->TryGetBoolField(TEXT("retryable"), Err.bRetryable);
-		return Err;
+		return ParseErrorObject(Obj);
 	}
 
 	FArcaneError MakeInvalidArgumentError(const FString& Message)
@@ -255,7 +262,8 @@ void UArcaneSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 
 	FArcaneError InitError;
-	if (!TryInitialize(InitError))
+	const bool bStarted = bDrmFreeDeclared.load() ? TryInitializeDrmFree(InitError) : TryInitialize(InitError);
+	if (!bStarted)
 	{
 		UE_LOG(LogArcanePowered, Warning, TEXT("Arcane SDK init did not succeed at startup: [%s] %s"), *InitError.CodeName, *InitError.Message);
 	}
@@ -377,6 +385,60 @@ bool UArcaneSubsystem::TryInitialize(FArcaneError& OutError)
 		return false;
 	}
 	return bOk;
+}
+
+bool UArcaneSubsystem::TryInitializeDrmFree(FArcaneError& OutError)
+{
+	if (!FArcanePoweredModule::IsAvailable())
+	{
+		OutError = MakePluginMissingError();
+		return false;
+	}
+
+	bool bOk = false;
+	const bool bRan = FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		ANSICHAR ErrBuf[1024] = {0};
+		const int32 Rc = Mod.ArcaneInitDrmFree(ErrBuf, sizeof(ErrBuf));
+		if (Rc == ArcaneOk)
+		{
+			OutError = FArcaneError::Ok();
+			bOk = true;
+			return;
+		}
+		OutError = ReadLastNativeErrorLocked(Mod);
+	});
+	if (!bRan)
+	{
+		OutError = MakePluginMissingError();
+		return false;
+	}
+	return bOk;
+}
+
+void UArcaneSubsystem::DeclareDrmFree()
+{
+	bDrmFreeDeclared.store(true);
+}
+
+FArcaneError UArcaneSubsystem::GetDisconnectedReason() const
+{
+	FArcaneError Err = FArcaneError::Ok();
+	if (!FArcanePoweredModule::IsAvailable())
+	{
+		return Err;
+	}
+	FArcanePoweredModule::Get().WithNativeReadLock([&](const FArcanePoweredModule& Mod)
+	{
+		FString RawJson;
+		FArcaneError Ignored;
+		TSharedPtr<FJsonObject> Obj;
+		if (ReadNativeJsonStringLocked(Mod.ArcaneDisconnectedReasonJson, RawJson, Ignored) && ParseJsonObject(RawJson, Obj))
+		{
+			Err = ParseErrorObject(Obj);
+		}
+	});
+	return Err;
 }
 
 bool UArcaneSubsystem::IsNativeLoaded() const

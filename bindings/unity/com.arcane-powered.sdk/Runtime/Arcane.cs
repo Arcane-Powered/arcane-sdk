@@ -113,6 +113,71 @@ namespace ArcanePowered
         }
 
         /// <summary>
+        /// Build the client of a title <em>sold without DRM</em>, which must
+        /// start whether Arcane is there or not.
+        /// </summary>
+        /// <remarks>
+        /// Only for a title whose DRM is off in the Arcane portal: a game that
+        /// calls this instead of <see cref="TryInit"/> runs for anyone, owner or
+        /// not. With Arcane there it behaves as <see cref="TryInit"/>; without
+        /// it the client is disconnected, <see cref="DisconnectedReason"/> says
+        /// why, and every online call, save slots included, fails with
+        /// <see cref="ArcaneErrorCode.ArcaneUnavailable"/>.
+        ///
+        /// Answers <see langword="false"/> only when the native plugin is missing
+        /// or the SDK itself failed, never because of Arcane or ownership. With
+        /// <see cref="ArcaneSettings.AutoInitialize"/> on, use
+        /// <see cref="DeclareDrmFree"/> instead.
+        /// </remarks>
+        public static bool TryInitDrmFree(out ArcaneError error)
+        {
+            return ArcaneCall.Run(ArcaneNative.arcane_sdk_init_drm_free, out error);
+        }
+
+        /// <summary><see cref="TryInitDrmFree"/>, throwing when it answers <see langword="false"/>.</summary>
+        public static void InitDrmFree()
+        {
+            ArcaneError error;
+            if (!TryInitDrmFree(out error))
+            {
+                throw new ArcaneException(error);
+            }
+        }
+
+        /// <summary>
+        /// Declare that this title is sold without DRM, so the automatic
+        /// initialisation uses <see cref="TryInitDrmFree"/>.
+        /// </summary>
+        /// <remarks>
+        /// Only for a title whose DRM is off in the Arcane portal. Call it
+        /// before the SDK initialises, from a method marked
+        /// <c>[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]</c>.
+        /// It is deliberately code and not a setting: no file in the player's
+        /// installation can turn DRM off.
+        /// </remarks>
+        public static void DeclareDrmFree()
+        {
+            DrmFreeDeclared = true;
+        }
+
+        internal static bool DrmFreeDeclared { get; private set; }
+
+        /// <summary>
+        /// Why <see cref="TryInitDrmFree"/> left the client disconnected, or
+        /// <see langword="null"/> when it is connected or not initialised.
+        /// </summary>
+        public static ArcaneError DisconnectedReason
+        {
+            get
+            {
+                string json = ArcaneCall.ReadValue(
+                    ArcaneNative.arcane_sdk_disconnected_reason_json,
+                    ArcaneBuffer.ErrorJsonBufferSize);
+                return json == null ? null : ArcaneError.FromJson(json);
+            }
+        }
+
+        /// <summary>
         /// End the play session, reporting the final playtime, and drop the
         /// client.
         /// </summary>

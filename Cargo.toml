@@ -1,6 +1,6 @@
 [package]
 name = "arcane-sdk"
-version = "0.21.0"
+version = "0.22.0"
 edition = "2021"
 rust-version = "1.82"
 description = "Arcane Powered game SDK core (ownership tickets, DRM checks)"
@@ -40,6 +40,10 @@ tempfile = "3"
 
 [[test]]
 name = "loopback"
+required-features = ["dev-overrides"]
+
+[[test]]
+name = "drm_free"
 required-features = ["dev-overrides"]
 
 [[test]]

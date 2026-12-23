@@ -88,9 +88,16 @@ namespace ArcanePowered
                 settings.ApplyEditorEnvironment();
 
                 ArcaneError error;
-                if (Arcane.TryInit(out error))
+                bool initialised = Arcane.DrmFreeDeclared
+                    ? Arcane.TryInitDrmFree(out error)
+                    : Arcane.TryInit(out error);
+
+                if (initialised)
                 {
-                    ArcaneLog.Info("Initialised for game " + Arcane.GameId + " as " + Arcane.UserId + ".");
+                    ArcaneError disconnected = Arcane.DisconnectedReason;
+                    ArcaneLog.Info(disconnected == null
+                        ? "Initialised for game " + Arcane.GameId + " as " + Arcane.UserId + "."
+                        : "Running without Arcane: " + disconnected);
                 }
                 else
                 {

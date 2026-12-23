@@ -71,6 +71,12 @@ match ArcaneClient::init() {
 
 ## By function
 
+### `ArcaneClient::init_drm_free` / `arcane_sdk_init_drm_free`
+
+Never fails. What `init` would have returned is read from `disconnected_reason()` / `arcane_sdk_disconnected_reason_json`. A desktop app that is not listening reads `arcane_unavailable`.
+
+On such a disconnected client, `refresh`, every achievement, friend, lobby and save call, and `Net::open` return `arcane_unavailable` with `context.disconnected_reason`. It is reported as retryable, but the client never reconnects: only starting the game from Arcane Powered helps. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+
 ### `ArcaneClient::init` / `arcane_sdk_init`
 
 Can return any code in the table except `not_initialized`.

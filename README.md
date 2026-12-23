@@ -30,6 +30,10 @@ for event in client.p2p().poll_events() { /* MemberJoined → connect_to(payload
 client.shutdown();  // ends the session and reports the final playtime
 ```
 
+A title **sold without DRM** calls `ArcaneClient::init_drm_free()` instead, so it
+also starts without Arcane. Never use it for a title with DRM on. See
+[Titles sold without DRM](./documentation/concepts/ownership.mdx#titles-sold-without-drm).
+
 One background thread (`arcane-session`) reports playtime once a minute and
 samples FPS in 30-second windows while the player allows it. It also polls lobby
 events — but only once the game has called `p2p()`, and then every 5 seconds. Ownership itself is never revalidated on its own.

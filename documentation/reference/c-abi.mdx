@@ -60,6 +60,15 @@ It takes no string argument, so it never returns `1`: the result is `0` or `2`. 
 
 **Errors:** every code in the [Errors table](/concepts/errors#error-codes) except `not_initialized`.
 
+### `arcane_sdk_init_drm_free`
+
+```c
+int arcane_sdk_init_drm_free(char *err_buf, size_t err_len);
+int arcane_sdk_disconnected_reason_json(char *buf, size_t len);
+```
+
+For a title **sold without DRM only**, instead of `arcane_sdk_init`. Returns `0` whether Arcane is there or not (`2` only on an `internal` SDK failure). The second function writes why the client is disconnected, in the shape of `arcane_sdk_last_error_json`, and answers `-4` when it is connected. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+
 ### `arcane_sdk_refresh`
 
 ```c

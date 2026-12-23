@@ -55,6 +55,15 @@ It then opens the play session and starts the `arcane-session` thread. That neve
 
 **Errors:** `missing_game_id`, `invalid_game_id`, `ticket_missing`, `ticket_expired`, `ticket_invalid`, `device_mismatch`, `clock_rollback`, `not_owned`, `access_expired`, `not_released`, `demo_build_required`, `network_required`, `not_authenticated`, `arcane_unavailable`, `ambiguous_session`, `internal`. Full causes and fixes: [Errors](/concepts/errors#error-codes).
 
+### `init_drm_free`
+
+```rust
+pub fn init_drm_free() -> ArcaneClient;
+pub fn disconnected_reason(&self) -> Option<&SdkError>;
+```
+
+For a title **sold without DRM only**: it never fails, and returns a disconnected client when Arcane is not there. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+
 ### `refresh`
 
 Re-run the check against Arcane desktop and update the client in place. Nothing calls this for you — there is no background revalidation.

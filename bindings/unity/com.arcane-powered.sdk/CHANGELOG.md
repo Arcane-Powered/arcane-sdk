@@ -2,6 +2,14 @@
 
 This package tracks the version of the native SDK it wraps.
 
+## 0.22.0
+
+### Added
+
+- `Arcane.TryInitDrmFree`, `Arcane.InitDrmFree`, `Arcane.DeclareDrmFree` and
+  `Arcane.DisconnectedReason`, for a title sold without DRM to start without
+  Arcane. Never use them for a title with DRM on.
+
 ## 0.21.0
 
 ### Changed

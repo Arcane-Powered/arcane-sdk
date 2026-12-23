@@ -21,6 +21,10 @@ Before starting a game, the Arcane Powered desktop app checks the cloud head:
 - **Offline / cloud unreachable**: launches immediately with the local save; any divergence is checked on the next online launch.
 - **End of session**: closing the game or ending the play session triggers a background cloud sync automatically. You can also trigger one explicitly with `saves().flush()`.
 
+<Note>
+  Slots exist only through the desktop app. A [title sold without DRM](/concepts/ownership#titles-sold-without-drm) that runs without Arcane cannot read or write them, so keep a local save file of your own.
+</Note>
+
 ## Rust
 
 ```rust

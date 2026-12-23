@@ -36,6 +36,70 @@ This is deliberately not cache-first. A cached ticket that still parses would ot
 
 Everything learned along the way — `user_id`, ticket expiry — is kept on the client, alongside the `game_id` init read from the environment. See [Client](/concepts/client).
 
+## Titles sold without DRM
+
+The store tells players that the files of a DRM-free game are theirs and that they can play without Arcane. A game that calls `init` cannot keep that promise: outside the launcher it fails with `missing_game_id`, `arcane_unavailable` or a ticket error, even with DRM off.
+
+Nothing on the player's disk may turn DRM off — an unsigned flag or file would turn it off for every title. So you declare it in your own code, with a second entry point.
+
+<Warning>
+  Use it **only for a title whose DRM is off in the Arcane portal**. A game that calls it runs for anyone, owner or not, whatever the portal says.
+</Warning>
+
+<CodeGroup>
+
+```rust Rust
+let client = ArcaneClient::init_drm_free(); // never fails
+if let Some(reason) = client.disconnected_reason() {
+    eprintln!("playing without Arcane: {reason}");
+}
+```
+
+```c C
+char err[512];
+arcane_sdk_init_drm_free(err, sizeof(err)); /* 0 whether Arcane is there or not */
+
+char reason[2048];
+if (arcane_sdk_disconnected_reason_json(reason, sizeof(reason)) > 0) {
+  /* playing without Arcane */
+}
+```
+
+```csharp Unity
+// With ArcaneSettings.AutoInitialize on (the default), declare it in code:
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+private static void DeclareDrmFree() => Arcane.DeclareDrmFree();
+
+// With it off, call it yourself instead of Arcane.TryInit:
+if (Arcane.TryInitDrmFree(out ArcaneError error)) ArcaneRuntime.Ensure();
+```
+
+```cpp Unreal
+// In your UGameInstance subclass: the subsystem starts during Super::Init().
+void UMyGameInstance::Init()
+{
+    UArcaneSubsystem::DeclareDrmFree();
+    Super::Init();
+}
+```
+
+</CodeGroup>
+
+When Arcane launched the game and the desktop app answers, this is `init`: same ticket, session, achievements, friends and lobbies. Otherwise — no `ARCANE_GAME_ID`, app absent, nobody signed in, not owned, any ticket error — the client is **disconnected**:
+
+| | Disconnected client |
+|---|---|
+| `disconnected_reason()` | the error that `init` would have met |
+| `ownership()` | `DrmDisabled` (`is_owned()` is `false`) |
+| `user_id()` | none |
+| `game_id()` | `ARCANE_GAME_ID`, or empty (C ABI: `-4`) when it is unset or malformed |
+| `session()` | `disabled`: no background thread, nothing retries |
+| Online calls and `refresh()` | `arcane_unavailable`, without touching the network |
+
+The client never reconnects; the player gets Arcane back by starting the game from it. It never opens the `arcane-powered://` deep link, and a missing desktop app costs about a second at most. Once the app has answered, the ownership refresh takes as long as it does in `init`.
+
+**Saves.** `saves()` has no local fallback: the slots live in the desktop app, so a disconnected client cannot read, write, list or delete them, and `status()` fails too. Keep your own save file on disk, and treat Arcane slots as the synced copy when the client is connected.
+
 ## Offline check (what init runs when DRM is on)
 
 1. Resolves the ticket for the **signed-in account** (see below)

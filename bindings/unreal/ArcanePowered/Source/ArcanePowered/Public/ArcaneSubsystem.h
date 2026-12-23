@@ -42,6 +42,29 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arcane")
 	bool TryInitialize(FArcaneError& OutError);
 
+	/**
+	 * Only for a title whose DRM is off in the Arcane portal: a game that calls
+	 * this runs for anyone, owner or not. With Arcane there it behaves as
+	 * TryInitialize; without it the client is disconnected, GetDisconnectedReason
+	 * says why, and every online call, save slots included, fails with
+	 * ArcaneUnavailable. Returns false only when the native library is missing
+	 * or the SDK itself failed.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Arcane")
+	bool TryInitializeDrmFree(FArcaneError& OutError);
+
+	/**
+	 * Declare that this title is sold without DRM, so the subsystem starts with
+	 * TryInitializeDrmFree. Call it from C++ before the game instance initializes
+	 * its subsystems, for example in UGameInstance::Init before Super::Init().
+	 * It is code and not a config value, so no file can turn DRM off.
+	 */
+	static void DeclareDrmFree();
+
+	/** Why the client is disconnected, or no error when it is connected. */
+	UFUNCTION(BlueprintPure, Category = "Arcane")
+	FArcaneError GetDisconnectedReason() const;
+
 	UFUNCTION(BlueprintPure, Category = "Arcane")
 	bool IsNativeLoaded() const;
 

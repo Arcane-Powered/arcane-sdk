@@ -428,6 +428,7 @@ pub struct Friends<'a> {
     game_id: &'a str,
     user_id: Option<&'a str>,
     state: &'a FriendsState,
+    disconnected: Option<&'a SdkError>,
 }
 
 impl<'a> Friends<'a> {
@@ -440,7 +441,13 @@ impl<'a> Friends<'a> {
             game_id,
             user_id,
             state,
+            disconnected: None,
         }
+    }
+
+    pub(crate) fn disconnected_by(mut self, reason: Option<&'a SdkError>) -> Self {
+        self.disconnected = reason;
+        self
     }
 
     /// This player's friends, each with `online` and `in_game`.
@@ -537,6 +544,9 @@ impl<'a> Friends<'a> {
     }
 
     fn guard_offline(&self, action: &str) -> Result<(), SdkError> {
+        if let Some(reason) = self.disconnected {
+            return Err(SdkError::disconnected(reason));
+        }
         if !offline_only() {
             return Ok(());
         }

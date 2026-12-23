@@ -58,6 +58,12 @@ namespace ArcanePowered.Native
         internal static extern int arcane_sdk_init(byte[] err_buf, UIntPtr err_len);
 
         [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_init_drm_free(byte[] err_buf, UIntPtr err_len);
+
+        [DllImport(Lib, CallingConvention = Cdecl)]
+        internal static extern int arcane_sdk_disconnected_reason_json(byte[] buf, UIntPtr len);
+
+        [DllImport(Lib, CallingConvention = Cdecl)]
         internal static extern int arcane_sdk_refresh(byte[] err_buf, UIntPtr err_len);
 
         [DllImport(Lib, CallingConvention = Cdecl)]

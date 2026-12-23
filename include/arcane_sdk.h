@@ -143,6 +143,17 @@ long long arcane_sdk_checked_at(void);
 // `buf` must be null or point to at least `len` writable bytes.
 int arcane_sdk_device_hash(char *buf, size_t len);
 
+// Write why `arcane_sdk_init_drm_free` left the client disconnected, as the
+// same JSON as `arcane_sdk_last_error_json`.
+//
+// Returns the bytes written, `-1` when not initialised, `-2` / `-3` for the
+// buffer, and `-4` when the client is connected.
+//
+// # Safety
+//
+// `buf` must be null or point to at least `len` writable bytes.
+int arcane_sdk_disconnected_reason_json(char *buf, size_t len);
+
 // Count one rendered frame, for FPS sampling. Call once per frame.
 //
 // Outside a sampling window this is a relaxed atomic load; inside one it adds a
@@ -241,6 +252,29 @@ int arcane_sdk_game_id(char *buf, size_t len);
 //
 // `err_buf` must be null or point to at least `err_len` writable bytes.
 int arcane_sdk_init(char *err_buf, size_t err_len);
+
+// Build the process-wide client of a title **sold without DRM**, which must
+// start whether Arcane is there or not. Call once at launch, instead of
+// `arcane_sdk_init`.
+//
+// Only for a title whose DRM is off in the Arcane portal: a game that calls
+// this runs for anyone, owner or not.
+//
+// When the game was launched by Arcane and the desktop app answers, it behaves
+// as `arcane_sdk_init`. Otherwise it still succeeds, with a disconnected
+// client: `arcane_sdk_ownership` is `ARCANE_OWNERSHIP_DRM_DISABLED`,
+// `arcane_sdk_disconnected_reason_json` says why, `arcane_sdk_user_id` (and
+// `arcane_sdk_game_id` without `ARCANE_GAME_ID`) answer `-4`, and every online
+// call, save slots included, fails with `arcane_unavailable`. It never opens
+// the Arcane deep link.
+//
+// Returns 0. It only returns 2, with an `internal` error in `err_buf`, if the
+// SDK itself failed.
+//
+// # Safety
+//
+// `err_buf` must be null or point to at least `err_len` writable bytes.
+int arcane_sdk_init_drm_free(char *err_buf, size_t err_len);
 
 // Whether a client is currently initialised. Returns 1 or 0.
 int arcane_sdk_is_initialized(void);

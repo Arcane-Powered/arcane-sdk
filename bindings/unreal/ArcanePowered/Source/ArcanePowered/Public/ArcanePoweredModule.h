@@ -77,6 +77,8 @@ public:
 	using FnNetIsOpen = int (*)();
 
 	FnInit ArcaneInit = nullptr;
+	FnInit ArcaneInitDrmFree = nullptr;
+	FnGetStr ArcaneDisconnectedReasonJson = nullptr;
 	FnIsInitialized ArcaneIsInitialized = nullptr;
 	FnShutdown ArcaneShutdown = nullptr;
 	FnRefresh ArcaneRefresh = nullptr;

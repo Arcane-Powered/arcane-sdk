@@ -210,6 +210,10 @@ while ((length = Arcane.Net.Receive(buffer, out ushort peer, out ArcaneNetChanne
 
 Started without the launcher — no `ARCANE_GAME_ID` and no Editor game id — the SDK stays inert: `ArcaneRuntime.InitializationError` reads `missing_game_id`, every call answers `not_initialized` or an empty value, and nothing throws or blocks. Whether the game then quits, shows a message or runs on is your decision. A failure inside the native library is caught at the C boundary and comes back as an `internal` error; it never takes the engine down.
 
+### A title sold without DRM
+
+Declare it with `Arcane.DeclareDrmFree()`, or call `Arcane.TryInitDrmFree` yourself; `Arcane.DisconnectedReason` then says why Arcane is not there. Only for a title whose DRM is off in the portal. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+
 ## Samples and tests
 
 The package ships two samples, importable from the Package Manager: **Quick start** (boot, ownership, achievements) and **Lobbies** (host, invite, join, events). Its tests run in the Unity Test Runner under **EditMode**, over the documents the C ABI actually writes.

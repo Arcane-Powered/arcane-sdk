@@ -73,6 +73,8 @@ void FArcanePoweredModule::ShutdownModule()
 void FArcanePoweredModule::ClearSymbols()
 {
 	ArcaneInit = nullptr;
+	ArcaneInitDrmFree = nullptr;
+	ArcaneDisconnectedReasonJson = nullptr;
 	ArcaneIsInitialized = nullptr;
 	ArcaneShutdown = nullptr;
 	ArcaneRefresh = nullptr;
@@ -164,6 +166,8 @@ FString FArcanePoweredModule::ResolveNativeLibraryPath() const
 bool FArcanePoweredModule::LoadSymbols()
 {
 	ARCANE_LOAD_SYMBOL(ArcaneInit, "arcane_sdk_init");
+	ARCANE_LOAD_SYMBOL(ArcaneInitDrmFree, "arcane_sdk_init_drm_free");
+	ARCANE_LOAD_SYMBOL(ArcaneDisconnectedReasonJson, "arcane_sdk_disconnected_reason_json");
 	ARCANE_LOAD_SYMBOL(ArcaneIsInitialized, "arcane_sdk_is_initialized");
 	ARCANE_LOAD_SYMBOL(ArcaneShutdown, "arcane_sdk_shutdown");
 	ARCANE_LOAD_SYMBOL(ArcaneRefresh, "arcane_sdk_refresh");

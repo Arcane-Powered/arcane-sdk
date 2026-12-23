@@ -122,6 +122,7 @@ pub fn validate_slot(slot: &str) -> Result<(), SdkError> {
 #[derive(Debug, Clone, Copy)]
 pub struct Saves<'a> {
     game_id: &'a str,
+    disconnected: Option<&'a SdkError>,
 }
 
 #[derive(Deserialize)]
@@ -136,11 +137,27 @@ struct DeleteSaveWire {
 
 impl<'a> Saves<'a> {
     pub(crate) fn new(game_id: &'a str) -> Self {
-        Self { game_id }
+        Self {
+            game_id,
+            disconnected: None,
+        }
+    }
+
+    pub(crate) fn disconnected_by(mut self, reason: Option<&'a SdkError>) -> Self {
+        self.disconnected = reason;
+        self
+    }
+
+    fn guard_disconnected(&self) -> Result<(), SdkError> {
+        match self.disconnected {
+            Some(reason) => Err(SdkError::disconnected(reason)),
+            None => Ok(()),
+        }
     }
 
     /// List all existing save slots for this game.
     pub fn list(&self) -> Result<Vec<SaveSlot>, SdkError> {
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }
@@ -153,6 +170,7 @@ impl<'a> Saves<'a> {
     /// not exist yet.
     pub fn read(&self, slot: &str) -> Result<Option<Vec<u8>>, SdkError> {
         validate_slot(slot)?;
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }
@@ -178,6 +196,7 @@ impl<'a> Saves<'a> {
             .with_context("size_bytes", data.len())
             .with_context("max_bytes", MAX_SAVE_SLOT_BYTES));
         }
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }
@@ -189,6 +208,7 @@ impl<'a> Saves<'a> {
     /// `Ok(false)` if it did not exist.
     pub fn delete(&self, slot: &str) -> Result<bool, SdkError> {
         validate_slot(slot)?;
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }
@@ -199,6 +219,7 @@ impl<'a> Saves<'a> {
 
     /// Query the current cloud-save sync status for this game.
     pub fn status(&self) -> Result<SaveStatus, SdkError> {
+        self.guard_disconnected()?;
         if offline_only() {
             return Ok(SaveStatus {
                 status: SaveSyncState::Offline,
@@ -213,6 +234,7 @@ impl<'a> Saves<'a> {
     /// Ask the Arcane desktop app to immediately check and upload any local
     /// save changes to the cloud.
     pub fn flush(&self) -> Result<SaveFlush, SdkError> {
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }

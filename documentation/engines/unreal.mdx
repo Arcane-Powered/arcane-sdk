@@ -29,6 +29,10 @@ void UMyGameInstance::StartArcane()
 }
 ```
 
+## A title sold without DRM
+
+Call `UArcaneSubsystem::DeclareDrmFree()` in your game instance's `Init`, before `Super::Init()`, and the subsystem starts with `TryInitializeDrmFree`; `GetDisconnectedReason` says why Arcane is not there. It takes one line of C++: a Blueprint-only project cannot declare it. Only for a title whose DRM is off in the portal. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+
 ## Blueprints
 
 Every blocking loopback operation has a non-blocking `UBlueprintAsyncActionBase` node under the **Arcane** category so your game thread never stalls:

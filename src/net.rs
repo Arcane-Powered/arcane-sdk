@@ -344,11 +344,21 @@ impl NetState {
 pub struct Net<'a> {
     game_id: &'a str,
     state: &'a NetState,
+    disconnected: Option<&'a SdkError>,
 }
 
 impl<'a> Net<'a> {
     pub(crate) fn new(game_id: &'a str, state: &'a NetState) -> Self {
-        Self { game_id, state }
+        Self {
+            game_id,
+            state,
+            disconnected: None,
+        }
+    }
+
+    pub(crate) fn disconnected_by(mut self, reason: Option<&'a SdkError>) -> Self {
+        self.disconnected = reason;
+        self
     }
 
     /// Open the network on a lobby this player already created or joined.
@@ -368,6 +378,9 @@ impl<'a> Net<'a> {
     /// predates the coop network.
     pub fn open(&self, lobby_id: &str, options: NetOptions) -> Result<(), SdkError> {
         validate_id("lobby_id", lobby_id)?;
+        if let Some(reason) = self.disconnected {
+            return Err(SdkError::disconnected(reason));
+        }
         if offline_only() {
             return Err(SdkError::network_required(
                 "Opening the coop network needs the Arcane desktop app.",

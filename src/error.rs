@@ -304,6 +304,18 @@ impl SdkError {
         Self::new(ErrorCode::ArcaneUnavailable, message)
     }
 
+    /// What every online call answers on a client that
+    /// [`ArcaneClient::init_drm_free`](crate::ArcaneClient::init_drm_free)
+    /// left disconnected.
+    pub(crate) fn disconnected(reason: &SdkError) -> Self {
+        Self::arcane_unavailable("This game is running without Arcane, so online features are off.")
+            .with_hint(
+                "Read ArcaneClient::disconnected_reason for the cause. The client does not \
+                 reconnect: start the game again from Arcane Powered.",
+            )
+            .with_context("disconnected_reason", reason.code())
+    }
+
     pub(crate) fn feature_unavailable(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::FeatureUnavailable, message)
     }

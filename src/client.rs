@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use crate::achievements::{AchievementCache, Achievements};
-use crate::desktop::{offline_only, refresh_ownership_via_desktop, OFFLINE_ONLY_ENV};
+use crate::desktop::{
+    offline_only, refresh_ownership_via_desktop, refresh_ownership_via_running_desktop,
+    OFFLINE_ONLY_ENV,
+};
 use crate::device::now_unix;
 use crate::error::{OwnershipStatus, SdkError};
 use crate::friends::{Friends, FriendsState};
@@ -85,6 +88,7 @@ pub struct ArcaneClient {
     friends: Arc<FriendsState>,
     p2p: Arc<P2pState>,
     net: Arc<NetState>,
+    disconnected: Option<SdkError>,
 }
 
 impl ArcaneClient {
@@ -122,12 +126,95 @@ impl ArcaneClient {
         Ok(client)
     }
 
+    /// Build the client for a title **sold without DRM**, which must start
+    /// whether Arcane is there or not.
+    ///
+    /// Only for a title whose DRM is off in the Arcane portal: a game that
+    /// calls this instead of [`ArcaneClient::init`] runs for anyone, owner or
+    /// not. Nothing on the player's disk selects it — only your code does.
+    ///
+    /// When the game was launched by Arcane and the desktop app answers, this
+    /// is [`ArcaneClient::init`]: same ticket, session, achievements, friends
+    /// and lobbies.
+    ///
+    /// Otherwise — no `ARCANE_GAME_ID`, desktop app absent, nobody signed in,
+    /// not owned, any ticket error — it returns a **disconnected** client:
+    ///
+    /// - [`ArcaneClient::disconnected_reason`] says why;
+    /// - [`ArcaneClient::ownership`] is [`OwnershipStatus::DrmDisabled`] and
+    ///   [`ArcaneClient::user_id`] is `None`;
+    /// - the session is [`TrackingState::Disabled`], with no background thread;
+    /// - [`ArcaneClient::game_id`] is `ARCANE_GAME_ID`, or `""` when that is
+    ///   unset or malformed;
+    /// - every online call answers `arcane_unavailable` without touching the
+    ///   network, and [`ArcaneClient::refresh`] does too. The client never
+    ///   reconnects.
+    ///
+    /// That includes [`ArcaneClient::saves`]: save slots live in the desktop
+    /// app, so a disconnected client can neither read nor write them. Keep a
+    /// local save file of your own.
+    ///
+    /// It never opens the `arcane-powered://` deep link, and waits about a
+    /// second at most for a desktop app that is not listening. Once the app has
+    /// answered, the ownership refresh takes as long as it does in
+    /// [`ArcaneClient::init`].
+    ///
+    /// ```no_run
+    /// # use arcane_sdk::ArcaneClient;
+    /// let client = ArcaneClient::init_drm_free();
+    /// if let Some(reason) = client.disconnected_reason() {
+    ///     eprintln!("playing without Arcane: {reason}");
+    /// }
+    /// ```
+    pub fn init_drm_free() -> Self {
+        let game_id = match crate::paths::launch_game_id() {
+            Ok(game_id) => game_id,
+            Err(reason) => return Self::disconnected("", reason),
+        };
+        match Self::resolve_ownership_with(&game_id, refresh_ownership_via_running_desktop) {
+            Ok(client) => {
+                client.session.begin(client.tracking_state());
+                client
+            }
+            Err(reason) => Self::disconnected(&game_id, reason),
+        }
+    }
+
+    /// Why [`ArcaneClient::init_drm_free`] returned a client with nothing
+    /// behind it. `None` on a connected client, which includes every client
+    /// [`ArcaneClient::init`] returns.
+    pub fn disconnected_reason(&self) -> Option<&SdkError> {
+        self.disconnected.as_ref()
+    }
+
+    fn disconnected(game_id: &str, reason: SdkError) -> Self {
+        let mut client = Self::from_check(
+            game_id,
+            OwnershipCheck {
+                status: OwnershipStatus::DrmDisabled,
+                user_id: None,
+                device_hash: String::new(),
+                ticket_expires_at: None,
+                trial: false,
+            },
+        );
+        client.disconnected = Some(reason);
+        client
+    }
+
     fn resolve_ownership(game_id: &str) -> Result<Self, SdkError> {
+        Self::resolve_ownership_with(game_id, refresh_ownership_via_desktop)
+    }
+
+    fn resolve_ownership_with(
+        game_id: &str,
+        refresh: fn(&str) -> Result<(), SdkError>,
+    ) -> Result<Self, SdkError> {
         if offline_only() {
             return Self::from_cached_ticket(game_id);
         }
 
-        match refresh_ownership_via_desktop(game_id) {
+        match refresh(game_id) {
             Ok(()) => Self::after_refresh(game_id),
             Err(err) if err.is_cloud_unreachable() => Self::from_cached_ticket(game_id)
                 .map_err(|cache_err| cache_err.with_context("desktop_refresh", err.message())),
@@ -160,6 +247,9 @@ impl ArcaneClient {
     /// client never does it on its own. Returns the same error codes as
     /// [`ArcaneClient::init`]. On failure the client keeps its previous state.
     pub fn refresh(&mut self) -> Result<OwnershipStatus, SdkError> {
+        if let Some(reason) = &self.disconnected {
+            return Err(SdkError::disconnected(reason));
+        }
         if offline_only() {
             return Err(SdkError::network_required(
                 "Ownership refresh is disabled because the SDK is running in offline-only mode.",
@@ -187,6 +277,9 @@ impl ArcaneClient {
     }
 
     /// The game id Arcane Powered launched this process with.
+    ///
+    /// Empty only on a disconnected [`ArcaneClient::init_drm_free`] client
+    /// started without a usable `ARCANE_GAME_ID`.
     pub fn game_id(&self) -> &str {
         &self.game_id
     }
@@ -267,6 +360,7 @@ impl ArcaneClient {
     /// ```
     pub fn achievements(&self) -> Achievements<'_> {
         Achievements::new(&self.game_id, &self.achievements)
+            .disconnected_by(self.disconnected.as_ref())
     }
 
     /// Cloud-synced save slots managed by the Arcane Powered desktop app.
@@ -275,7 +369,7 @@ impl ArcaneClient {
     /// off the render thread. Slots are strict kebab-case (64 chars max), at
     /// most 32 MiB per slot and 8 slots per game.
     pub fn saves(&self) -> crate::saves::Saves<'_> {
-        crate::saves::Saves::new(&self.game_id)
+        crate::saves::Saves::new(&self.game_id).disconnected_by(self.disconnected.as_ref())
     }
 
     /// This player's friends on Arcane, with `online` and `in_game` for this
@@ -298,6 +392,7 @@ impl ArcaneClient {
     /// ```
     pub fn friends(&self) -> Friends<'_> {
         Friends::new(&self.game_id, self.user_id.as_deref(), &self.friends)
+            .disconnected_by(self.disconnected.as_ref())
     }
 
     /// P2P lobbies for this title: create one, join by code or by id, invite a
@@ -320,7 +415,7 @@ impl ArcaneClient {
     /// # Ok::<(), arcane_sdk::SdkError>(())
     /// ```
     pub fn p2p(&self) -> P2p<'_> {
-        P2p::new(&self.game_id, &self.p2p)
+        P2p::new(&self.game_id, &self.p2p).disconnected_by(self.disconnected.as_ref())
     }
 
     /// The coop network: reliable and unreliable messages between the members
@@ -342,7 +437,7 @@ impl ArcaneClient {
     /// # Ok::<(), arcane_sdk::SdkError>(())
     /// ```
     pub fn net(&self) -> Net<'_> {
-        Net::new(&self.game_id, &self.net)
+        Net::new(&self.game_id, &self.net).disconnected_by(self.disconnected.as_ref())
     }
 
     /// A copy of the current play session state: tracking, playtime, FPS
@@ -383,6 +478,7 @@ impl ArcaneClient {
             friends,
             p2p,
             net: Arc::new(NetState::new()),
+            disconnected: None,
         }
     }
 }

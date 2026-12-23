@@ -203,6 +203,16 @@ fn guard_action(err_buf: *mut c_char, err_len: usize, body: impl FnOnce() -> c_i
     }
 }
 
+fn install_client(client: ArcaneClient) {
+    let old = {
+        let mut guard = CLIENT.write().unwrap_or_else(|e| e.into_inner());
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        guard.replace(client)
+    };
+    drop(old);
+    clear_error();
+}
+
 /// Verify ownership and build the process-wide client. Call once at launch.
 ///
 /// You pass no id: Arcane Powered puts the game id of this title in
@@ -220,19 +230,61 @@ fn guard_action(err_buf: *mut c_char, err_len: usize, body: impl FnOnce() -> c_i
 pub unsafe extern "C" fn arcane_sdk_init(err_buf: *mut c_char, err_len: usize) -> c_int {
     guard_action(err_buf, err_len, || match ArcaneClient::init() {
         Ok(client) => {
-            let old = {
-                let mut guard = CLIENT.write().unwrap_or_else(|e| e.into_inner());
-                GENERATION.fetch_add(1, Ordering::SeqCst);
-                guard.replace(client)
-            };
-            drop(old);
-            clear_error();
+            install_client(client);
             ARCANE_OK
         }
         Err(err) => {
             write_err(&err, err_buf, err_len);
             ARCANE_ERR_SDK
         }
+    })
+}
+
+/// Build the process-wide client of a title **sold without DRM**, which must
+/// start whether Arcane is there or not. Call once at launch, instead of
+/// `arcane_sdk_init`.
+///
+/// Only for a title whose DRM is off in the Arcane portal: a game that calls
+/// this runs for anyone, owner or not.
+///
+/// When the game was launched by Arcane and the desktop app answers, it behaves
+/// as `arcane_sdk_init`. Otherwise it still succeeds, with a disconnected
+/// client: `arcane_sdk_ownership` is `ARCANE_OWNERSHIP_DRM_DISABLED`,
+/// `arcane_sdk_disconnected_reason_json` says why, `arcane_sdk_user_id` (and
+/// `arcane_sdk_game_id` without `ARCANE_GAME_ID`) answer `-4`, and every online
+/// call, save slots included, fails with `arcane_unavailable`. It never opens
+/// the Arcane deep link.
+///
+/// Returns 0. It only returns 2, with an `internal` error in `err_buf`, if the
+/// SDK itself failed.
+///
+/// # Safety
+///
+/// `err_buf` must be null or point to at least `err_len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn arcane_sdk_init_drm_free(err_buf: *mut c_char, err_len: usize) -> c_int {
+    guard_action(err_buf, err_len, || {
+        install_client(ArcaneClient::init_drm_free());
+        ARCANE_OK
+    })
+}
+
+/// Write why `arcane_sdk_init_drm_free` left the client disconnected, as the
+/// same JSON as `arcane_sdk_last_error_json`.
+///
+/// Returns the bytes written, `-1` when not initialised, `-2` / `-3` for the
+/// buffer, and `-4` when the client is connected.
+///
+/// # Safety
+///
+/// `buf` must be null or point to at least `len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn arcane_sdk_disconnected_reason_json(
+    buf: *mut c_char,
+    len: usize,
+) -> c_int {
+    guard(ARCANE_ERR_UNAVAILABLE, || {
+        with_client(buf, len, |c| c.disconnected_reason().map(SdkError::to_json))
     })
 }
 
@@ -1542,7 +1594,11 @@ pub unsafe extern "C" fn arcane_sdk_user_id(buf: *mut c_char, len: usize) -> c_i
 #[no_mangle]
 pub unsafe extern "C" fn arcane_sdk_game_id(buf: *mut c_char, len: usize) -> c_int {
     guard(ARCANE_ERR_UNAVAILABLE, || {
-        with_client(buf, len, |c| Some(c.game_id().to_string()))
+        with_client(buf, len, |c| {
+            Some(c.game_id())
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+        })
     })
 }
 

@@ -211,11 +211,21 @@ impl From<WireAchievement> for Achievement {
 pub struct Achievements<'a> {
     game_id: &'a str,
     cache: &'a AchievementCache,
+    disconnected: Option<&'a SdkError>,
 }
 
 impl<'a> Achievements<'a> {
     pub(crate) fn new(game_id: &'a str, cache: &'a AchievementCache) -> Self {
-        Self { game_id, cache }
+        Self {
+            game_id,
+            cache,
+            disconnected: None,
+        }
+    }
+
+    pub(crate) fn disconnected_by(mut self, reason: Option<&'a SdkError>) -> Self {
+        self.disconnected = reason;
+        self
     }
 
     /// Every achievement this title defines, with this player's unlock state.
@@ -303,6 +313,9 @@ impl<'a> Achievements<'a> {
     }
 
     fn guard_offline(&self, action: &str) -> Result<(), SdkError> {
+        if let Some(reason) = self.disconnected {
+            return Err(SdkError::disconnected(reason));
+        }
         if !offline_only() {
             return Ok(());
         }

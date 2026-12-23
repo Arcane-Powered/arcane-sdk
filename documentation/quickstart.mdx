@@ -98,6 +98,20 @@ To run your build outside the launcher, see [Local development](/concepts/local-
   The client does not revalidate ownership on its own; call `refresh()` to re-check. See [Client](/concepts/client).
 </Note>
 
+## A title sold without DRM
+
+If DRM is off for your title in the Arcane portal, the files are the player's and the game must also start without Arcane, which `init` does not do. Call `init_drm_free` instead: it cannot fail, and leaves a disconnected client when Arcane is not there.
+
+```rust
+let client = ArcaneClient::init_drm_free();
+```
+
+```c
+arcane_sdk_init_drm_free(err, sizeof(err));
+```
+
+Do **not** use it for a title with DRM on: the game would run for anyone. Unity, Unreal, what a disconnected client answers, and why your saves need a local file of their own are in [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+
 ## Handle failures
 
 Every failure is an `SdkError` with a stable `code`, a player-facing `message`, a developer-facing `hint`, and a `context` naming the values involved.

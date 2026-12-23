@@ -229,6 +229,11 @@ arcane-powered://sdk/ownership?game_id={game_id}
 Opened when the loopback is not reachable. The SDK then polls `/v1/health` every
 400 ms for up to 25 s before giving up with `arcane_unavailable`.
 
+A title sold without DRM (`ArcaneClient::init_drm_free`) never opens it: the SDK
+probes `/v1/health` once, allows it 1 s, and starts disconnected when nothing
+answers. It makes no probe at all without `ARCANE_GAME_ID`. When the app does
+answer, the calls are those of `init`.
+
 The game id is interpolated raw, but the SDK validates it against
 `[A-Za-z0-9_.-]{1,256}` before any URL is built, so it cannot carry a query
 separator, a path traversal, or whitespace.
