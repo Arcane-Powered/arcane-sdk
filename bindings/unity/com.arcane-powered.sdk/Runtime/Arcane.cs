@@ -121,8 +121,11 @@ namespace ArcanePowered
         /// calls this instead of <see cref="TryInit"/> runs for anyone, owner or
         /// not. With Arcane there it behaves as <see cref="TryInit"/>; without
         /// it the client is disconnected, <see cref="DisconnectedReason"/> says
-        /// why, and every online call, save slots included, fails with
-        /// <see cref="ArcaneErrorCode.ArcaneUnavailable"/>.
+        /// why. <see cref="TryRefresh"/>, every achievement, friend, lobby and
+        /// save call, and opening the coop network fail with
+        /// <see cref="ArcaneErrorCode.ArcaneUnavailable"/>. A coop network send
+        /// answers <c>lobby_closed</c>, the launch join code is empty, and
+        /// malformed arguments keep their own error.
         ///
         /// Answers <see langword="false"/> only when the native plugin is missing
         /// or the SDK itself failed, never because of Arcane or ownership. With
@@ -131,7 +134,15 @@ namespace ArcanePowered
         /// </remarks>
         public static bool TryInitDrmFree(out ArcaneError error)
         {
-            return ArcaneCall.Run(ArcaneNative.arcane_sdk_init_drm_free, out error);
+            try
+            {
+                return ArcaneCall.Run(ArcaneNative.arcane_sdk_init_drm_free, out error);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                error = ArcaneError.PluginMissing();
+                return false;
+            }
         }
 
         /// <summary><see cref="TryInitDrmFree"/>, throwing when it answers <see langword="false"/>.</summary>
@@ -170,10 +181,17 @@ namespace ArcanePowered
         {
             get
             {
-                string json = ArcaneCall.ReadValue(
-                    ArcaneNative.arcane_sdk_disconnected_reason_json,
-                    ArcaneBuffer.ErrorJsonBufferSize);
-                return json == null ? null : ArcaneError.FromJson(json);
+                try
+                {
+                    string json = ArcaneCall.ReadValue(
+                        ArcaneNative.arcane_sdk_disconnected_reason_json,
+                        ArcaneBuffer.ErrorJsonBufferSize);
+                    return json == null ? null : ArcaneError.FromJson(json);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    return ArcaneError.PluginMissing();
+                }
             }
         }
 

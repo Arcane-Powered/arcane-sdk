@@ -90,11 +90,14 @@ When Arcane launched the game and the desktop app answers, this is `init`: same 
 | | Disconnected client |
 |---|---|
 | `disconnected_reason()` | the error that `init` would have met |
-| `ownership()` | `DrmDisabled` (`is_owned()` is `false`) |
+| `ownership()` | `DrmDisabled`. `is_owned()` in Rust and `IsOwned()` in Unreal are `false`, but Unity's `Arcane.IsOwned` is `true` |
 | `user_id()` | none |
 | `game_id()` | `ARCANE_GAME_ID`, or empty (C ABI: `-4`) when it is unset or malformed |
 | `session()` | `disabled`: no background thread, nothing retries |
-| Online calls and `refresh()` | `arcane_unavailable`, without touching the network |
+| `refresh()`, every achievement, friend, lobby and save call, and `Net::open` | `arcane_unavailable`, without touching the network |
+| `Net::send` | `lobby_closed` |
+| `launch_join_code` | nothing |
+| Malformed arguments | their own error |
 
 The client never reconnects; the player gets Arcane back by starting the game from it. It never opens the `arcane-powered://` deep link, and a missing desktop app costs about a second at most. Once the app has answered, the ownership refresh takes as long as it does in `init`.
 

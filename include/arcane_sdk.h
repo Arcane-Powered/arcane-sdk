@@ -264,9 +264,12 @@ int arcane_sdk_init(char *err_buf, size_t err_len);
 // as `arcane_sdk_init`. Otherwise it still succeeds, with a disconnected
 // client: `arcane_sdk_ownership` is `ARCANE_OWNERSHIP_DRM_DISABLED`,
 // `arcane_sdk_disconnected_reason_json` says why, `arcane_sdk_user_id` (and
-// `arcane_sdk_game_id` without `ARCANE_GAME_ID`) answer `-4`, and every online
-// call, save slots included, fails with `arcane_unavailable`. It never opens
-// the Arcane deep link.
+// `arcane_sdk_game_id` without `ARCANE_GAME_ID`) answer `-4`.
+// `arcane_sdk_refresh`, every achievement, friend, lobby and save call, and
+// `arcane_sdk_net_open` fail with `arcane_unavailable`. `arcane_sdk_net_send`
+// answers `lobby_closed`, `arcane_sdk_launch_join_code` answers nothing, and
+// malformed arguments keep their own error. It never opens the Arcane deep
+// link.
 //
 // Returns 0. It only returns 2, with an `internal` error in `err_buf`, if the
 // SDK itself failed.

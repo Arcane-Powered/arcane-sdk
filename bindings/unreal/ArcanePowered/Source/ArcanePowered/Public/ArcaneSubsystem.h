@@ -46,8 +46,10 @@ public:
 	 * Only for a title whose DRM is off in the Arcane portal: a game that calls
 	 * this runs for anyone, owner or not. With Arcane there it behaves as
 	 * TryInitialize; without it the client is disconnected, GetDisconnectedReason
-	 * says why, and every online call, save slots included, fails with
-	 * ArcaneUnavailable. Returns false only when the native library is missing
+	 * says why. Refreshing ownership, every achievement, friend, lobby and save
+	 * call, and opening the coop network fail with ArcaneUnavailable. A coop
+	 * network send answers lobby_closed, the launch join code is empty, and
+	 * malformed arguments keep their own error. Returns false only when the native library is missing
 	 * or the SDK itself failed.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Arcane")

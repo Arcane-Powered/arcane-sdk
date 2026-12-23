@@ -94,7 +94,7 @@ namespace ArcanePowered
 
                 if (initialised)
                 {
-                    ArcaneError disconnected = Arcane.DisconnectedReason;
+                    ArcaneError disconnected = Arcane.DrmFreeDeclared ? Arcane.DisconnectedReason : null;
                     ArcaneLog.Info(disconnected == null
                         ? "Initialised for game " + Arcane.GameId + " as " + Arcane.UserId + "."
                         : "Running without Arcane: " + disconnected);

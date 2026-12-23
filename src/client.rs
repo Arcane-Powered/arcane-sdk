@@ -146,9 +146,11 @@ impl ArcaneClient {
     /// - the session is [`TrackingState::Disabled`], with no background thread;
     /// - [`ArcaneClient::game_id`] is `ARCANE_GAME_ID`, or `""` when that is
     ///   unset or malformed;
-    /// - every online call answers `arcane_unavailable` without touching the
-    ///   network, and [`ArcaneClient::refresh`] does too. The client never
-    ///   reconnects.
+    /// - [`ArcaneClient::refresh`], every achievement, friend, lobby and save
+    ///   call, and [`Net::open`] answer `arcane_unavailable` without touching
+    ///   the network. [`Net::send`] answers `lobby_closed`,
+    ///   [`P2p::launch_join_code`] answers nothing, and malformed arguments
+    ///   keep their own error. The client never reconnects.
     ///
     /// That includes [`ArcaneClient::saves`]: save slots live in the desktop
     /// app, so a disconnected client can neither read nor write them. Keep a
