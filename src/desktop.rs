@@ -1,8 +1,4 @@
-//! Talk to the Arcane desktop loopback server (default `127.0.0.1:39284`).
-//!
-//! When no valid offline ticket is available, the SDK asks the desktop to refresh
-//! ownership online. If the loopback is down, it opens the `arcane-powered://`
-//! deep link and waits for the health endpoint.
+//! Client for the Arcane desktop loopback server.
 
 use std::env;
 use std::thread;
@@ -16,26 +12,20 @@ use crate::error::SdkError;
 
 pub(crate) const DEFAULT_SDK_HTTP_PORT: u16 = 39284;
 
-/// Overrides the loopback port. Intended for tests and QA — a game should never
-/// set it.
+/// Tests and QA only.
 #[cfg(feature = "dev-overrides")]
 pub(crate) const SDK_PORT_ENV: &str = "ARCANE_SDK_PORT";
 
-/// When set to `1` / `true`, the SDK never contacts or launches Arcane desktop:
-/// a missing or expired ticket surfaces directly instead of triggering a refresh.
-///
-/// Intended for developers exercising their offline and error handling. It can
-/// only make a check fail earlier — it never lets one pass.
+/// Dev builds only (dev-overrides): never asks the desktop, the cached ticket decides.
 pub(crate) const OFFLINE_ONLY_ENV: &str = "ARCANE_OFFLINE_ONLY";
 
-/// The per-launch secret Arcane Powered hands the game process. The desktop
-/// refuses every `/v1/games/…` and `/v1/friends` call that does not carry it as
-/// a bearer token.
+/// Per-launch bearer secret; game routes refuse calls without it.
 pub(crate) const SDK_TOKEN_ENV: &str = "ARCANE_SDK_TOKEN";
 
 const HEALTH_PATH: &str = "/v1/health";
 const POLL_INTERVAL: Duration = Duration::from_millis(400);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(25);
+const RUNNING_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) const GAMES_PATH_PREFIX: &str = "/v1/games";
 pub(crate) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -64,10 +54,10 @@ pub(crate) struct SdkErrorBody {
 pub(crate) fn offline_only() -> bool {
     #[cfg(feature = "dev-overrides")]
     {
-        return matches!(
+        matches!(
             env::var(OFFLINE_ONLY_ENV).ok().as_deref().map(str::trim),
             Some("1") | Some("true")
-        );
+        )
     }
     #[cfg(not(feature = "dev-overrides"))]
     {
@@ -157,8 +147,7 @@ impl DesktopCall {
                 if let Some(known) = error.as_ref().and_then(map_known_desktop_error) {
                     return known;
                 }
-                // A 404 the SDK has no code for is an unknown route, whatever the
-                // desktop app called it in the body.
+                // A 404 with no known code means an unknown route.
                 if code == 404 {
                     return SdkError::feature_unavailable(
                         "This Arcane desktop build does not support that feature yet.",
@@ -404,10 +393,13 @@ pub(crate) fn put_bytes_json<T: DeserializeOwned>(
     })
 }
 
-/// Probe whether the Arcane desktop SDK server is listening.
 pub(crate) fn probe_health() -> Result<HealthResponse, SdkError> {
+    probe_health_with(http_agent(DEFAULT_READ_TIMEOUT))
+}
+
+fn probe_health_with(agent: ureq::Agent) -> Result<HealthResponse, SdkError> {
     let url = format!("{}{HEALTH_PATH}", base_url());
-    let request = http_agent(DEFAULT_READ_TIMEOUT).get(&url);
+    let request = agent.get(&url);
     call_json_with_auth::<HealthResponse>(request, None, url, false).map_err(health_error)
 }
 
@@ -434,10 +426,7 @@ fn health_error(call: DesktopCall) -> SdkError {
     }
 }
 
-/// Open the Arcane desktop deep link so the app starts (or focuses) and serves loopback.
-///
-/// `game_id` is interpolated raw; it is validated against a strict charset by
-/// [`crate::client::validate_game_id`] before it can reach this function.
+/// `game_id` goes in raw: it must have passed `validate_game_id`.
 pub(crate) fn open_arcane_deep_link(game_id: &str) -> Result<(), SdkError> {
     let url = format!("arcane-powered://sdk/ownership?game_id={game_id}");
     open::that(&url).map_err(|e| {
@@ -447,7 +436,6 @@ pub(crate) fn open_arcane_deep_link(game_id: &str) -> Result<(), SdkError> {
     })
 }
 
-/// Ensure the desktop loopback is up, launching Arcane via deep link if needed.
 pub(crate) fn ensure_arcane_desktop(game_id: &str) -> Result<HealthResponse, SdkError> {
     if let Ok(health) = probe_health() {
         return Ok(health);
@@ -478,7 +466,6 @@ pub(crate) fn ensure_arcane_desktop(game_id: &str) -> Result<HealthResponse, Sdk
     Err(err)
 }
 
-/// Map a loopback JSON error body to a stable [`SdkError`].
 pub(crate) fn map_desktop_error(body: &SdkErrorBody) -> SdkError {
     map_known_desktop_error(body).unwrap_or_else(|| unknown_desktop_error(body))
 }
@@ -491,8 +478,6 @@ fn detail_of(body: &SdkErrorBody) -> String {
     }
 }
 
-/// The codes this SDK knows, or `None` so the caller can decide what an
-/// unrecognised one means for the route it was talking to.
 fn map_known_desktop_error(body: &SdkErrorBody) -> Option<SdkError> {
     let detail = detail_of(body);
 
@@ -665,10 +650,23 @@ fn unknown_desktop_error(body: &SdkErrorBody) -> SdkError {
         .with_context("detail", detail_of(body))
 }
 
-/// Ask the desktop to refresh (or issue) an ownership ticket for `game_id`.
 pub(crate) fn refresh_ownership_via_desktop(game_id: &str) -> Result<(), SdkError> {
     let health = ensure_arcane_desktop(game_id)?;
+    refresh_ownership(game_id, &health)
+}
 
+/// Never opens the deep link.
+pub(crate) fn refresh_ownership_via_running_desktop(game_id: &str) -> Result<(), SdkError> {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(RUNNING_PROBE_TIMEOUT)
+        .timeout(RUNNING_PROBE_TIMEOUT)
+        .build();
+    let health = probe_health_with(agent)?;
+    refresh_ownership(game_id, &health)
+}
+
+fn refresh_ownership(game_id: &str, health: &HealthResponse) -> Result<(), SdkError> {
     if !health.ok {
         return Err(SdkError::arcane_unavailable(
             "Arcane desktop reported an unhealthy SDK server.",
@@ -692,7 +690,7 @@ pub(crate) fn refresh_ownership_via_desktop(game_id: &str) -> Result<(), SdkErro
     )
     .map_err(refresh_error)?;
 
-    // `ok: false` with DRM off is not a failure: there is simply no ticket to mint.
+    // `ok: false` with DRM off is not a failure.
     if !parsed.ok && parsed.drm_enabled {
         return Err(SdkError::ticket_invalid(
             "Arcane desktop could not issue an ownership ticket.",
@@ -853,7 +851,6 @@ mod tests {
 
     #[test]
     fn port_falls_back_to_the_default_when_unset_or_invalid() {
-        // The env var is process-global; only assert the parse rules here.
         assert_eq!(DEFAULT_SDK_HTTP_PORT, 39284);
         assert!("0".parse::<u16>().is_ok());
         assert!("not-a-port".parse::<u16>().is_err());

@@ -4,10 +4,6 @@ using NUnit.Framework;
 
 namespace ArcanePowered.Tests
 {
-    /// <summary>
-    /// The reader the whole package sits on: what it does with the shapes the
-    /// SDK actually writes, and with the ones it must not choke on.
-    /// </summary>
     public sealed class ArcaneJsonTests
     {
         [Test]
@@ -39,8 +35,6 @@ namespace ArcanePowered.Tests
         [Test]
         public void NullIsNotZero()
         {
-            // The distinction the whole achievements screen rests on: a null
-            // unlocked_at is locked, not unlocked in 1970.
             Assert.IsNull(ArcaneJson.Parse("{\"unlocked_at\":null}")["unlocked_at"].AsNullableLong());
             Assert.AreEqual(0, ArcaneJson.Parse("{\"unlocked_at\":0}")["unlocked_at"].AsNullableLong());
         }

@@ -8,12 +8,11 @@ More info here: https://www.arcane-powered.com
 use arcane_sdk::ArcaneClient;
 
 // Once, at launch. Building the client is the ownership check, and it opens
-// the play session that measures playtime. The ids come from the environment
-// Arcane Powered sets on the game process — nothing is passed in.
-let client = ArcaneClient::init()?;
+// the play session that measures playtime. Write your game id in the code.
+let client = ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413")?;
 
 client.user_id();   // signed-in Arcane account
-client.game_id();   // the game id Arcane Powered launched you with
+client.game_id();   // the id you passed to init
 client.is_owned();  // ownership as of the last check
 
 client.frame();     // once per rendered frame — an atomic load, for FPS sampling
@@ -30,6 +29,14 @@ for event in client.p2p().poll_events() { /* MemberJoined → connect_to(payload
 client.shutdown();  // ends the session and reports the final playtime
 ```
 
+## Titles sold without DRM
+
+There is nothing to do. Arcane adds a proof file to the install folder, and the
+same `init` call then starts for anyone. Without Arcane the client is
+disconnected: online calls and saves fail, so keep your own local save. A copy
+sold somewhere else than Arcane has no proof. See
+[Titles sold without DRM](./documentation/concepts/ownership.mdx#titles-sold-without-drm).
+
 One background thread (`arcane-session`) reports playtime once a minute and
 samples FPS in 30-second windows while the player allows it. It also polls lobby
 events — but only once the game has called `p2p()`, and then every 5 seconds. Ownership itself is never revalidated on its own.
@@ -39,12 +46,9 @@ Unity gets it wrapped: [`bindings/unity`](./bindings/unity) is a UPM package tha
 first scene, counts frames, pumps lobby events onto the main thread and ends the session on quit.
 Unreal Engine gets [`bindings/unreal`](./bindings/unreal) — a C++ and Blueprint plugin (`ArcanePowered`, UE 4.27–5.x, Win64/Mac/Linux, Fab-ready) with an interactive sample project. Godot comes next — see [`bindings/`](./bindings).
 
-Since 0.10, `init` takes **no argument**. Arcane Powered puts the **game id** of the title
-in `ARCANE_GAME_ID` and the signed-in account in `ARCANE_USER_ID` when it launches the
-game; the SDK reads both, `game_id()` answers with the first, and `ARCANE_USER_ID` picks
-which account's ticket is read. A game started without `ARCANE_GAME_ID` fails with the
-new `missing_game_id` code. For local development you set the two variables yourself —
-the portal game id is only needed there.
+`init` takes the title's **game id**, written in your code. Arcane Powered sets
+`ARCANE_GAME_ID` when it launches the game. If it names another title, `init`
+fails with `invalid_game_id`. `ARCANE_USER_ID` picks which account's ticket is read.
 
 The desktop-app side of the wire (endpoints, `session.json`, error bodies) is specified in [`DESKTOP_CONTRACT.md`](./DESKTOP_CONTRACT.md).
 

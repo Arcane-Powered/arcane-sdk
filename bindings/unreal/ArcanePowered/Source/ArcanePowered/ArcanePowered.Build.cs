@@ -29,9 +29,6 @@ public class ArcanePowered : ModuleRules
 			PublicIncludePaths.Add(IncludePath);
 		}
 
-		// Stage the platform native library when present so packaged builds always ship it.
-		// The plugin loads it dynamically via FPlatformProcess::GetDllHandle (C ABI), so it
-		// stays decoupled from engine version and CRT toolchain differences.
 		string BinariesRoot = Path.Combine(ThirdPartyRoot, "Binaries");
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{

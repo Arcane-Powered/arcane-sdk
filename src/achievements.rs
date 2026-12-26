@@ -1,19 +1,4 @@
-//! Achievements: list what the title defines, unlock one, ask what is unlocked.
-//!
-//! Both calls go to the Arcane desktop app over the loopback and are
-//! **synchronous on the calling thread** — one local round trip, on the order of
-//! a millisecond. Call them when the condition becomes true, never from the
-//! render loop.
-//!
-//! [`Achievements::list`] fills a cache held by the client and shared by its
-//! clones; [`Achievements::is_unlocked`] answers from that cache without any
-//! I/O, and [`Achievements::unlock`] keeps it up to date. Nothing here runs in
-//! the background: a game that never calls `achievements()` pays nothing.
-//!
-//! Unlocking is idempotent — the desktop app and the backend deduplicate — so a
-//! game can call [`Achievements::unlock`] every time its condition holds without
-//! guarding first. When the desktop app is offline it answers `queued`, which is
-//! still a success: the unlock is stored and synchronised later.
+//! Achievements: list, unlock, check.
 
 use std::sync::RwLock;
 use std::time::Duration;
@@ -28,48 +13,35 @@ use crate::error::SdkError;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Longest achievement key the SDK will accept, in bytes.
 pub const MAX_ACHIEVEMENT_KEY_LEN: usize = 64;
 
-/// One achievement as the Arcane portal defines it, plus this player's state.
+/// An achievement and this player's state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Achievement {
-    /// Stable key from the Arcane portal, the value passed to
-    /// [`Achievements::unlock`].
+    /// The value passed to [`Achievements::unlock`].
     pub key: String,
-    /// Display name.
     pub title: String,
-    /// Display description. Empty for a hidden achievement the player has not
-    /// unlocked yet, if the portal is configured that way.
+    /// Sent even while hidden and locked: mask it yourself.
     pub description: String,
-    /// Icon URL, when the title provides one.
     pub icon_url: Option<String>,
-    /// Whether the portal marks this achievement as hidden until unlocked.
+    /// Hidden until unlocked.
     pub hidden: bool,
-    /// Unix timestamp of the unlock, or `None` while it is still locked.
+    /// Unix seconds; `None` while locked.
     pub unlocked_at: Option<i64>,
 }
 
-/// The result of an [`Achievements::unlock`] call.
+/// Result of [`Achievements::unlock`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unlock {
-    /// The achievement key that was unlocked.
     pub key: String,
-    /// Unix timestamp Arcane recorded for the unlock. For an
-    /// `already_unlocked` answer this is the original unlock time.
+    /// Unix seconds, of the first unlock.
     pub unlocked_at: i64,
-    /// Whether the player already had it — a repeated call is not an error.
+    /// The player already had it.
     pub already_unlocked: bool,
-    /// Whether the desktop app was offline and stored the unlock for later.
-    /// Still a success: it is synchronised when the app reconnects.
+    /// Stored while offline, synced later. Still a success.
     pub queued: bool,
 }
 
-/// Reject a malformed achievement key before any network call, so a typo
-/// surfaces as `invalid_argument` instead of a `unknown_achievement` round trip.
-///
-/// Keys are kebab-case, exactly what the desktop and the backend accept:
-/// groups of `a`-`z` and digits joined by single hyphens.
 pub(crate) fn validate_key(key: &str) -> Result<(), SdkError> {
     if key.is_empty() {
         return Err(SdkError::invalid_argument("The achievement key is empty.")
@@ -203,32 +175,32 @@ impl From<WireAchievement> for Achievement {
     }
 }
 
-/// The achievements accessor, borrowed from the client for one or two calls.
-///
-/// Build it with [`crate::ArcaneClient::achievements`]; it holds no state of its
-/// own, so keeping one around buys nothing.
 #[derive(Debug)]
 pub struct Achievements<'a> {
     game_id: &'a str,
     cache: &'a AchievementCache,
+    disconnected: Option<&'a SdkError>,
 }
 
 impl<'a> Achievements<'a> {
     pub(crate) fn new(game_id: &'a str, cache: &'a AchievementCache) -> Self {
-        Self { game_id, cache }
+        Self {
+            game_id,
+            cache,
+            disconnected: None,
+        }
     }
 
-    /// Every achievement this title defines, with this player's unlock state.
-    ///
-    /// One synchronous loopback round trip. It also fills the client's cache, so
-    /// [`Achievements::is_unlocked`] can answer from memory afterwards — call it
-    /// once, at launch or on the achievements screen, not per frame.
+    pub(crate) fn disconnected_by(mut self, reason: Option<&'a SdkError>) -> Self {
+        self.disconnected = reason;
+        self
+    }
+
+    /// Every achievement of the title; fills the cache. Blocking: not for every frame.
     ///
     /// # Errors
     ///
-    /// `not_owned`, `not_authenticated`, `network_required` (including under
-    /// `ARCANE_OFFLINE_ONLY`), `arcane_unavailable`, `feature_unavailable` when
-    /// the Arcane desktop app predates the route.
+    /// `not_owned`, `not_authenticated`, `network_required`, `arcane_unavailable`, `feature_unavailable`.
     pub fn list(&self) -> Result<Vec<Achievement>, SdkError> {
         self.guard_offline("List achievements")?;
 
@@ -244,22 +216,12 @@ impl<'a> Achievements<'a> {
         Ok(achievements)
     }
 
-    /// Unlock `key` for the signed-in player.
-    ///
-    /// Idempotent: unlocking twice succeeds and returns `already_unlocked`, so a
-    /// game can call this every time its condition holds. When the desktop app
-    /// is offline the answer is `queued` — also a success — and the cache is
-    /// updated either way.
-    ///
-    /// One synchronous loopback round trip, on the calling thread. Never call it
-    /// from the render loop.
+    /// Idempotent. Blocking: do not call from the render loop.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` when `key` is empty, longer than
-    /// [`MAX_ACHIEVEMENT_KEY_LEN`] or outside `A–Z a–z 0–9 _ - .` (raised before
-    /// any network call), `unknown_achievement` when the title does not define
-    /// it, plus the same codes as [`Achievements::list`].
+    /// `invalid_argument` (key not kebab-case or over [`MAX_ACHIEVEMENT_KEY_LEN`]),
+    /// `unknown_achievement`, plus the codes of [`Achievements::list`].
     pub fn unlock(&self, key: &str) -> Result<Unlock, SdkError> {
         validate_key(key)?;
         self.guard_offline("Unlocking an achievement")?;
@@ -282,11 +244,7 @@ impl<'a> Achievements<'a> {
         Ok(unlock)
     }
 
-    /// Whether `key` is unlocked, from the cache [`Achievements::list`] filled.
-    ///
-    /// Reads memory only — no I/O, no failure, safe to call often. `None` means
-    /// the SDK has nothing to answer with: `list` has never succeeded, or the
-    /// key was not among the achievements it returned.
+    /// From the cache, no I/O. `None` before a successful [`Achievements::list`] or for an unlisted key.
     pub fn is_unlocked(&self, key: &str) -> Option<bool> {
         self.cache.is_unlocked(key)
     }
@@ -303,6 +261,9 @@ impl<'a> Achievements<'a> {
     }
 
     fn guard_offline(&self, action: &str) -> Result<(), SdkError> {
+        if let Some(reason) = self.disconnected {
+            return Err(SdkError::disconnected(reason));
+        }
         if !offline_only() {
             return Ok(());
         }
@@ -324,8 +285,7 @@ impl<'a> Achievements<'a> {
     }
 }
 
-/// The C ABI rendering, in the field order the header and the docs promise —
-/// which `serde_json::json!` would not keep, as it sorts its keys.
+// Not `json!`: it sorts keys, and the header fixes their order.
 #[derive(Serialize)]
 struct JsonAchievementList<'a> {
     achievements: Vec<JsonAchievement<'a>>,
@@ -358,11 +318,6 @@ pub(crate) fn to_json(achievements: &[Achievement]) -> String {
     serde_json::to_string(&rendered).unwrap_or_else(|_| r#"{"achievements":[]}"#.to_string())
 }
 
-/// Turn the RFC 3339 timestamp the desktop app sends into a unix timestamp.
-///
-/// Deliberately small: the loopback only ever sends timestamps Arcane itself
-/// produced, and the SDK has no date-time dependency. Anything it cannot read
-/// becomes `None`, which reads as "still locked" rather than a wrong date.
 fn parse_rfc3339(value: &str) -> Option<i64> {
     let raw = value.trim();
     if raw.len() < 19 || !raw.is_ascii() {
@@ -400,7 +355,6 @@ fn parse_rfc3339(value: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second - offset)
 }
 
-/// Seconds to subtract from a local timestamp to reach UTC.
 fn parse_offset(raw: &str) -> Option<i64> {
     if raw.is_empty() || raw == "Z" || raw == "z" {
         return Some(0);
@@ -422,8 +376,7 @@ fn parse_offset(raw: &str) -> Option<i64> {
     Some(sign * (hours * 3_600 + minutes * 60))
 }
 
-/// Days between 1970-01-01 and a proleptic Gregorian date, by Howard Hinnant's
-/// `days_from_civil`.
+// Howard Hinnant's `days_from_civil`.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = if year >= 0 { year } else { year - 399 } / 400;

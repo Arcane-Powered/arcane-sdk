@@ -1,34 +1,31 @@
-//! The SDK client: initialise once at launch, then read state from memory.
-
 use std::sync::Arc;
 
 use crate::achievements::{AchievementCache, Achievements};
-use crate::desktop::{offline_only, refresh_ownership_via_desktop, OFFLINE_ONLY_ENV};
+use crate::desktop::{
+    offline_only, refresh_ownership_via_desktop, refresh_ownership_via_running_desktop,
+    OFFLINE_ONLY_ENV,
+};
 use crate::device::now_unix;
 use crate::error::{OwnershipStatus, SdkError};
 use crate::friends::{Friends, FriendsState};
 use crate::net::{Net, NetState};
 use crate::p2p::{P2p, P2pState};
+use crate::proof::{self, Proof};
 use crate::session::{Session, SessionSnapshot, TrackingState};
 use crate::ticket::{check_ownership_offline, OwnershipCheck};
 
-/// Longest game id the SDK will accept, in bytes.
+/// Longest game id accepted, in bytes.
 pub const MAX_GAME_ID_LEN: usize = 256;
 
-/// Reject a malformed game id before any filesystem or network work happens, so
-/// a typo in the launch environment surfaces as `invalid_game_id` instead of a
-/// confusing `ticket_missing` several layers down.
-///
-/// The charset is also what makes it safe to interpolate the id straight into
-/// the loopback URL and the `arcane-powered://` deep link.
+/// The charset keeps the id safe in paths, the loopback URL and the deep link.
 pub(crate) fn validate_game_id(game_id: &str) -> Result<(), SdkError> {
     if game_id.is_empty() {
         return Err(SdkError::invalid_game_id("The game id is empty.")
-            .with_hint("Set ARCANE_GAME_ID to the game id shown for this title in the Arcane portal."));
+            .with_hint("Pass `init` the game id shown for this title in the Arcane portal."));
     }
     if game_id.len() > MAX_GAME_ID_LEN {
         return Err(SdkError::invalid_game_id("The game id is too long.")
-            .with_hint("Set ARCANE_GAME_ID to the game id from the Arcane portal, not a file path or a token.")
+            .with_hint("Pass `init` the game id from the Arcane portal, not a file path or a token.")
             .with_context("length", game_id.len())
             .with_context("max_length", MAX_GAME_ID_LEN));
     }
@@ -36,7 +33,7 @@ pub(crate) fn validate_game_id(game_id: &str) -> Result<(), SdkError> {
         return Err(SdkError::invalid_game_id(
             "The game id must not contain path traversal segments.",
         )
-        .with_hint("Set ARCANE_GAME_ID to the game id from the Arcane portal.")
+        .with_hint("Pass `init` the game id from the Arcane portal.")
         .with_context("game_id", game_id));
     }
     if let Some((index, bad)) = game_id
@@ -56,21 +53,14 @@ pub(crate) fn validate_game_id(game_id: &str) -> Result<(), SdkError> {
     Ok(())
 }
 
-/// The handle a game holds for its whole session.
-///
-/// Create it once at launch with [`ArcaneClient::init`]. It caches the ownership
-/// result, the signed-in `user_id` and the device fingerprint, alongside the
-/// `game_id` Arcane Powered launched it with, so nothing downstream has to pass
-/// the id around.
-///
-/// Ownership is never revalidated on its own: it reflects the state as of the
-/// last [`init`](ArcaneClient::init) or [`refresh`](ArcaneClient::refresh). The
-/// client does run one background thread for the play session — playtime and
-/// FPS sampling — described in [`SessionSnapshot`].
-///
-/// Cloning shares that session, the achievement cache filled by
-/// [`Achievements::list`], and the lobby state behind [`P2p`]. The session ends
-/// when the last clone is dropped, or on [`shutdown`](ArcaneClient::shutdown).
+#[cfg(feature = "dev-overrides")]
+fn warn_dev_overrides() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| eprintln!("arcane-sdk: built with dev-overrides, do not ship"));
+}
+
+/// The game's session handle; clones share state, and the last one dropped ends the play session.
+/// Ownership is only re-checked by [`refresh`](ArcaneClient::refresh).
 #[derive(Debug, Clone)]
 pub struct ArcaneClient {
     game_id: String,
@@ -85,49 +75,89 @@ pub struct ArcaneClient {
     friends: Arc<FriendsState>,
     p2p: Arc<P2pState>,
     net: Arc<NetState>,
+    disconnected: Option<SdkError>,
 }
 
 impl ArcaneClient {
-    /// Verify ownership and build the client. Call once, at launch.
+    /// Verify ownership, open the play session and build the client. Call once, at launch,
+    /// with the title's game id written in your code. Blocks, for tens of seconds if Arcane has to be started.
     ///
-    /// You pass nothing: Arcane Powered puts the game id of your title in
-    /// `ARCANE_GAME_ID` and the signed-in account in `ARCANE_USER_ID` when it
-    /// launches the game, and the SDK reads both. For local development you set
-    /// them yourself. [`ArcaneClient::game_id`] reports that game id for the
-    /// rest of the session.
+    /// With a DRM-free proof, may return a disconnected client: see [`disconnected_reason`](ArcaneClient::disconnected_reason).
     ///
-    /// 1. Reads and validates `ARCANE_GAME_ID`.
-    /// 2. Verifies the cached ownership ticket offline. A title with DRM off is
-    ///    still given a signed ticket (`drm: false`, `own: true`), which yields
-    ///    [`OwnershipStatus::DrmDisabled`]; no ticket is `ticket_missing`.
-    /// 3. If the ticket is missing or expired, asks Arcane desktop to refresh
-    ///    (opening the app via deep link when needed), then re-verifies.
-    /// 4. Opens the play session and starts the `arcane-session` thread.
-    ///
-    /// The session never blocks or fails init: if the Arcane desktop app cannot
-    /// be reached, tracking stays [`TrackingState::Pending`] and the thread
-    /// retries every 60 seconds. It never opens the deep link.
+    /// ```no_run
+    /// let client = arcane_sdk::ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413")?;
+    /// # Ok::<(), arcane_sdk::SdkError>(())
+    /// ```
     ///
     /// # Errors
     ///
-    /// `missing_game_id`, `invalid_game_id`, `ticket_missing`, `ticket_expired`,
-    /// `ticket_invalid`, `device_mismatch`, `clock_rollback`, `not_owned`,
-    /// `network_required`, `not_authenticated`, `arcane_unavailable`,
-    /// `access_expired`, `not_released`, `demo_build_required`,
-    /// `ambiguous_session`, `internal`.
-    pub fn init() -> Result<Self, SdkError> {
-        let game_id = crate::paths::launch_game_id()?;
-        let client = Self::resolve_ownership(&game_id)?;
+    /// `invalid_game_id`, `ticket_missing`, `ticket_expired`, `ticket_invalid`,
+    /// `device_mismatch`, `clock_rollback`, `not_owned`, `network_required`,
+    /// `not_authenticated`, `arcane_unavailable`, `access_expired`, `not_released`,
+    /// `demo_build_required`, `ambiguous_session`, `internal`.
+    pub fn init(game_id: &str) -> Result<Self, SdkError> {
+        #[cfg(feature = "dev-overrides")]
+        warn_dev_overrides();
+        validate_game_id(game_id)?;
+        crate::paths::check_launched_game_id(game_id)?;
+        match proof::lookup(game_id) {
+            Proof::Valid => Ok(Self::start_drm_free(game_id)),
+            Proof::Absent => Self::start(game_id),
+            Proof::Invalid(why) => {
+                Self::start(game_id).map_err(|e| e.with_context("drm_free_proof", why))
+            }
+        }
+    }
+
+    fn start(game_id: &str) -> Result<Self, SdkError> {
+        let client = Self::resolve_ownership(game_id)?;
         client.session.begin(client.tracking_state());
         Ok(client)
     }
 
+    fn start_drm_free(game_id: &str) -> Self {
+        match Self::resolve_ownership_with(game_id, refresh_ownership_via_running_desktop) {
+            Ok(client) => {
+                client.session.begin(client.tracking_state());
+                client
+            }
+            Err(reason) => Self::disconnected(game_id, reason),
+        }
+    }
+
+    /// Why the client is disconnected; `None` when connected.
+    pub fn disconnected_reason(&self) -> Option<&SdkError> {
+        self.disconnected.as_ref()
+    }
+
+    fn disconnected(game_id: &str, reason: SdkError) -> Self {
+        let mut client = Self::from_check(
+            game_id,
+            OwnershipCheck {
+                status: OwnershipStatus::DrmDisabled,
+                user_id: None,
+                device_hash: String::new(),
+                ticket_expires_at: None,
+                trial: false,
+            },
+        );
+        client.disconnected = Some(reason);
+        client
+    }
+
     fn resolve_ownership(game_id: &str) -> Result<Self, SdkError> {
+        Self::resolve_ownership_with(game_id, refresh_ownership_via_desktop)
+    }
+
+    fn resolve_ownership_with(
+        game_id: &str,
+        refresh: fn(&str) -> Result<(), SdkError>,
+    ) -> Result<Self, SdkError> {
         if offline_only() {
             return Self::from_cached_ticket(game_id);
         }
 
-        match refresh_ownership_via_desktop(game_id) {
+        match refresh(game_id) {
             Ok(()) => Self::after_refresh(game_id),
             Err(err) if err.is_cloud_unreachable() => Self::from_cached_ticket(game_id)
                 .map_err(|cache_err| cache_err.with_context("desktop_refresh", err.message())),
@@ -153,13 +183,15 @@ impl ArcaneClient {
         TrackingState::Pending
     }
 
-    /// Re-run the ownership check, contacting Arcane desktop, and update the
-    /// cached state in place.
+    /// Re-check ownership; a failure keeps the previous state. Blocks.
     ///
-    /// Use this when a long-running session needs to re-confirm ownership — the
-    /// client never does it on its own. Returns the same error codes as
-    /// [`ArcaneClient::init`]. On failure the client keeps its previous state.
+    /// # Errors
+    ///
+    /// As [`init`](ArcaneClient::init).
     pub fn refresh(&mut self) -> Result<OwnershipStatus, SdkError> {
+        if let Some(reason) = &self.disconnected {
+            return Err(SdkError::disconnected(reason));
+        }
         if offline_only() {
             return Err(SdkError::network_required(
                 "Ownership refresh is disabled because the SDK is running in offline-only mode.",
@@ -186,21 +218,16 @@ impl ArcaneClient {
         Ok(status)
     }
 
-    /// The game id Arcane Powered launched this process with.
+    /// The id given to [`init`](ArcaneClient::init).
     pub fn game_id(&self) -> &str {
         &self.game_id
     }
 
-    /// The signed-in Arcane account, when one is known.
     pub fn user_id(&self) -> Option<&str> {
         self.user_id.as_deref()
     }
 
-    /// The fingerprint this ticket is bound to: this machine *and* this account.
-    ///
-    /// It is derived from the account key, not from the hardware, so the same
-    /// machine reports a different value for a different signed-in account.
-    /// Empty when DRM is off for the title and no fingerprint is on disk yet.
+    /// Fingerprint of this machine *and* account; empty when none is known.
     pub fn device_hash(&self) -> &str {
         &self.device_hash
     }
@@ -210,154 +237,74 @@ impl ArcaneClient {
         self.ownership.clone()
     }
 
-    /// Whether a valid ownership ticket backed the last check. `false` when DRM
-    /// is disabled for the title — the game should still run in that case.
+    /// `false` when DRM is disabled for the title: the game should still run.
     pub fn is_owned(&self) -> bool {
         self.ownership == OwnershipStatus::Owned
     }
 
-    /// Whether the verified ticket is a free-period copy (`acc: "trial"`).
-    ///
-    /// For such a copy [`ArcaneClient::ticket_expires_at`] is also the end of
-    /// the player's access. `false` for a purchased copy and when DRM is off.
+    /// Free-period copy: access ends at [`ticket_expires_at`](ArcaneClient::ticket_expires_at).
     pub fn is_trial(&self) -> bool {
         self.trial
     }
 
-    /// Unix timestamp of the ticket's `exp` claim, when a ticket was verified.
+    /// Unix seconds of the ticket's `exp`.
     pub fn ticket_expires_at(&self) -> Option<i64> {
         self.ticket_expires_at
     }
 
-    /// Unix timestamp of the last successful check.
+    /// Unix seconds of the last successful check.
     pub fn checked_at(&self) -> i64 {
         self.checked_at
     }
 
-    /// Count one rendered frame. Call it once per frame, from the render loop.
-    ///
-    /// Outside an FPS sampling window this is a single relaxed atomic load;
-    /// inside one it adds a relaxed increment. No lock, no allocation, no clock
-    /// read — safe to call thousands of times a second. A game that never calls
-    /// it simply reports no FPS samples.
+    /// Count one rendered frame; call once per frame (lock-free).
     pub fn frame(&self) {
         self.session.frame();
     }
 
-    /// Record the current display settings, attached to the FPS samples that
-    /// follow. Call it at startup and whenever the player changes them — never
-    /// from the render loop, it takes a short lock.
-    ///
-    /// Both values are free-form and only travel to Arcane, for example
-    /// `"2560x1440"` and `"high"`. Empty strings clear them.
+    /// Attach resolution and preset to FPS samples (empty clears).
+    /// Takes a lock: not for the render loop.
     pub fn set_graphics(&self, resolution: &str, preset: &str) {
         self.session.set_graphics(resolution, preset);
     }
 
-    /// Achievements for this title: list them, unlock one, read the cache.
-    ///
-    /// [`Achievements::list`] and [`Achievements::unlock`] each make one
-    /// synchronous loopback call, so call them off the render thread — never per
-    /// frame. [`Achievements::is_unlocked`] only reads memory.
-    ///
-    /// ```no_run
-    /// # let client = arcane_sdk::ArcaneClient::init()?;
-    /// client.achievements().unlock("first-blood")?;
-    /// # Ok::<(), arcane_sdk::SdkError>(())
-    /// ```
+    /// Achievements. `list` and `unlock` block; `is_unlocked` reads memory.
     pub fn achievements(&self) -> Achievements<'_> {
         Achievements::new(&self.game_id, &self.achievements)
+            .disconnected_by(self.disconnected.as_ref())
     }
 
-    /// Cloud-synced save slots managed by the Arcane Powered desktop app.
-    ///
-    /// Every call is synchronous on the calling thread; run reads and writes
-    /// off the render thread. Slots are strict kebab-case (64 chars max), at
-    /// most 32 MiB per slot and 8 slots per game.
+    /// Cloud-synced save slots. Calls block. Kebab-case names (64 max), 32 MiB per slot, 8 slots.
     pub fn saves(&self) -> crate::saves::Saves<'_> {
-        crate::saves::Saves::new(&self.game_id)
+        crate::saves::Saves::new(&self.game_id).disconnected_by(self.disconnected.as_ref())
     }
 
-    /// This player's friends on Arcane, with `online` and `in_game` for this
-    /// title.
-    ///
-    /// [`Friends::list`] makes one synchronous loopback call, so call it when a
-    /// menu opens or on a timer of your own — never per frame. The SDK holds no
-    /// list of its own: the Arcane desktop app caches it and flags a stale
-    /// answer.
-    ///
-    /// To follow presence live instead of re-listing, call
-    /// [`Friends::subscribe`] once and drain [`Friends::poll_events`] from your
-    /// UI tick. **Subscribing is what arms presence collection** on the
-    /// `arcane-session` thread; a game that never subscribes pays nothing.
-    ///
-    /// ```no_run
-    /// # let client = arcane_sdk::ArcaneClient::init()?;
-    /// client.friends().list()?;
-    /// # Ok::<(), arcane_sdk::SdkError>(())
-    /// ```
+    /// Friends and presence. `list` blocks: never per frame.
+    /// [`Friends::subscribe`] is what starts presence collection for [`Friends::poll_events`].
     pub fn friends(&self) -> Friends<'_> {
         Friends::new(&self.game_id, self.user_id.as_deref(), &self.friends)
+            .disconnected_by(self.disconnected.as_ref())
     }
 
-    /// P2P lobbies for this title: create one, join by code or by id, invite a
-    /// friend, and read what happened.
-    ///
-    /// Arcane hosts the lobby and carries each member's opaque connection
-    /// blob; your game keeps its own netcode. Every call but
-    /// [`P2p::poll_events`] and [`P2p::launch_join_code`] makes one synchronous
-    /// loopback round trip — call them off the render thread.
-    ///
-    /// **Calling this arms lobby event polling** on the `arcane-session`
-    /// thread: from here on it asks the Arcane desktop app for events every 5
-    /// seconds. A game that never calls `p2p()` pays nothing for any of it.
-    ///
-    /// ```no_run
-    /// # use arcane_sdk::Visibility;
-    /// # let client = arcane_sdk::ArcaneClient::init()?;
-    /// # let my_endpoint = b"udp://203.0.113.7:7777";
-    /// let lobby = client.p2p().create_lobby(4, Visibility::FriendsAndCode, my_endpoint)?;
-    /// # Ok::<(), arcane_sdk::SdkError>(())
-    /// ```
+    /// P2P lobbies. Calls block, except `poll_events` and a cached `launch_join_code`.
+    /// Calling this starts event polling every 5 s.
     pub fn p2p(&self) -> P2p<'_> {
-        P2p::new(&self.game_id, &self.p2p)
+        P2p::new(&self.game_id, &self.p2p).disconnected_by(self.disconnected.as_ref())
     }
 
-    /// The coop network: reliable and unreliable messages between the members
-    /// of a lobby, with no port to open.
-    ///
-    /// The Arcane desktop app runs the links — direct when it can, through
-    /// Arcane's relay otherwise — and the game reads and writes local sockets.
-    /// [`Net::open`] and [`Net::close`] make one loopback round trip;
-    /// [`Net::send`], [`Net::receive`] and [`Net::poll_events`] never block on
-    /// the network.
-    ///
-    /// ```no_run
-    /// # use arcane_sdk::{Channel, NetOptions, Peer};
-    /// # let client = arcane_sdk::ArcaneClient::init()?;
-    /// # let lobby_id = "3f2b9c1e-0d4a-4e7b-9a61-5c8e2f7d1b40";
-    /// client.net().open(lobby_id, NetOptions::default())?;
-    /// client.net().send(Peer::Host, Channel::Unreliable, b"pos 12 4")?;
-    /// while let Some(message) = client.net().receive() { /* … */ }
-    /// # Ok::<(), arcane_sdk::SdkError>(())
-    /// ```
+    /// Coop network between lobby members. `open` and `close` block;
+    /// `send`, `receive` and `poll_events` never wait on the network.
     pub fn net(&self) -> Net<'_> {
-        Net::new(&self.game_id, &self.net)
+        Net::new(&self.game_id, &self.net).disconnected_by(self.disconnected.as_ref())
     }
 
-    /// A copy of the current play session state: tracking, playtime, FPS
-    /// samples. Reads memory only.
+    /// Snapshot of the play session; reads memory only.
     pub fn session(&self) -> SessionSnapshot {
         self.session.snapshot()
     }
 
-    /// End the play session now, reporting the final playtime, and drop the
-    /// client.
-    ///
-    /// This is the one blocking call of the lifecycle: it posts to the Arcane
-    /// desktop app with a 2-second timeout. Dropping the last clone of a client
-    /// does the same thing, best-effort, so calling this is optional — it just
-    /// makes the moment explicit.
+    /// End the play session now. Blocks (2 s timeout on the playtime report).
+    /// Dropping the last clone does the same, best effort.
     pub fn shutdown(self) {
         self.net().close();
         self.session.end();
@@ -383,6 +330,7 @@ impl ArcaneClient {
             friends,
             p2p,
             net: Arc::new(NetState::new()),
+            disconnected: None,
         }
     }
 }

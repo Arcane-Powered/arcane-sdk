@@ -23,7 +23,7 @@ The SDK is open source. Everything — the Rust core, the C ABI header, the Unit
 
 ```toml Cargo.toml
 [dependencies]
-arcane-sdk = "0.20"
+arcane-sdk = "0.22"
 ```
 
 ### Unity
@@ -65,7 +65,7 @@ bun install && bun run build
 
 The SDK needs one value from the portal: your title's **game id**. Open the title in the [publisher portal](https://portal.arcane-powered.com), and find it on the **Overview** tab, in the **SDK** card, next to `ARCANE_GAME_ID`. If the title has none yet, click **Create game id**. The id is final: it does not change when the game goes live.
 
-A shipped game never passes that id itself; see [Ownership](/concepts/ownership#game-id).
+You write that id in your code and pass it to `init`; see [Ownership](/concepts/ownership#game-id).
 
 The same card creates **playtest accounts**: accounts that own the title, so a tester can install and play it before release.
 

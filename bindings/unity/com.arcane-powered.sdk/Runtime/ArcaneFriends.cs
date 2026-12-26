@@ -7,42 +7,29 @@ using ArcanePowered.Native;
 
 namespace ArcanePowered
 {
-    /// <summary>One of this player's friends on Arcane, with their presence.</summary>
+    /// <summary>A friend and their presence.</summary>
     public sealed class ArcaneFriend
     {
         private ArcaneFriend()
         {
         }
 
-        /// <summary>Their Arcane account id — what <see cref="ArcaneLobbies.Invite"/> takes.</summary>
         public string UserId { get; private set; }
 
-        /// <summary>Their display name on Arcane.</summary>
         public string Pseudo { get; private set; }
 
-        /// <summary>Whether they are online.</summary>
         public bool Online { get; private set; }
 
-        /// <summary>Whether they are playing <em>this</em> title right now.</summary>
+        /// <summary>Playing this title.</summary>
         public bool InGame { get; private set; }
 
-        /// <summary>
-        /// Whether <see cref="LobbyId"/> has a free slot — check it before passing
-        /// <see cref="LobbyId"/> to <see cref="ArcaneLobbies.Join"/>.
-        /// </summary>
+        /// <summary><see cref="LobbyId"/> has a free slot; check before <see cref="ArcaneLobbies.Join"/>.</summary>
         public bool Joinable { get; private set; }
 
-        /// <summary>
-        /// Their lobby of this title other than a code lobby, full or not, or <see langword="null"/>.
-        /// </summary>
+        /// <summary>Their lobby of this title (never a code-only one), full or not, or null.</summary>
         public string LobbyId { get; private set; }
 
-        /// <summary>
-        /// The title they are playing, whichever it is, or <see langword="null"/>
-        /// when they are in none. <see cref="InGame"/> is this compared against
-        /// your own game id; this is what tells "online" apart from "online but
-        /// busy in another game".
-        /// </summary>
+        /// <summary>Whatever title they play, or null.</summary>
         public string PlayingGameId { get; private set; }
 
         internal static ArcaneFriend FromJson(ArcaneJson node)
@@ -60,51 +47,40 @@ namespace ArcanePowered
         }
     }
 
-    /// <summary>What a <see cref="ArcaneFriendEvent"/> is about.</summary>
+    /// <summary>What an <see cref="ArcaneFriendEvent"/> is about.</summary>
     public enum ArcaneFriendEventType
     {
-        /// <summary>An event type this package does not know — ignore it.</summary>
+        /// <summary>Ignore it.</summary>
         Unknown = 0,
 
-        /// <summary>A friend came online, went offline, started or stopped playing, or changed lobby.</summary>
         Presence,
 
-        /// <summary>
-        /// Changes were lost before this client read them. Re-read the list with
-        /// <see cref="ArcaneFriends.List"/>; nothing else is implied.
-        /// </summary>
+        /// <summary>Changes were lost: re-read <see cref="ArcaneFriends.List"/>.</summary>
         Resync,
     }
 
-    /// <summary>One thing that changed about a friend since the last drain.</summary>
+    /// <summary>A presence change.</summary>
     public sealed class ArcaneFriendEvent
     {
         private ArcaneFriendEvent()
         {
         }
 
-        /// <summary>What this event is.</summary>
         public ArcaneFriendEventType Type { get; private set; }
 
-        /// <summary>
-        /// The friend this is about, or <see langword="null"/> for a
-        /// <see cref="ArcaneFriendEventType.Resync"/>, which names nobody.
-        /// </summary>
+        /// <summary>Null on Resync.</summary>
         public string UserId { get; private set; }
 
-        /// <summary>Whether they are signed in to Arcane right now.</summary>
         public bool Online { get; private set; }
 
-        /// <summary>Whether they are playing <em>this</em> title.</summary>
         public bool InGame { get; private set; }
 
-        /// <summary>The title they are playing, or <see langword="null"/>.</summary>
+        /// <summary>Null when not playing.</summary>
         public string PlayingGameId { get; private set; }
 
-        /// <summary>Whether <see cref="LobbyId"/> has a free slot.</summary>
         public bool Joinable { get; private set; }
 
-        /// <summary>Same meaning as <see cref="ArcaneFriend.LobbyId"/>.</summary>
+        /// <summary>Same as <see cref="ArcaneFriend.LobbyId"/>.</summary>
         public string LobbyId { get; private set; }
 
         internal static ArcaneFriendEvent FromJson(ArcaneJson node)
@@ -135,7 +111,7 @@ namespace ArcanePowered
         }
     }
 
-    /// <summary>A friends list, and whether it came from the desktop app's cache.</summary>
+    /// <summary>Friends list and its freshness.</summary>
     public sealed class ArcaneFriendList
     {
         internal ArcaneFriendList(ArcaneFriend[] friends, bool stale)
@@ -144,13 +120,9 @@ namespace ArcanePowered
             Stale = stale;
         }
 
-        /// <summary>The friends, in the order Arcane returned them.</summary>
         public ArcaneFriend[] Friends { get; private set; }
 
-        /// <summary>
-        /// <see langword="true"/> when the desktop app answered from its cache
-        /// because it is offline. The list is still usable.
-        /// </summary>
+        /// <summary>Served from the desktop app cache while offline.</summary>
         public bool Stale { get; private set; }
 
         internal static ArcaneFriendList Empty()
@@ -159,49 +131,20 @@ namespace ArcanePowered
         }
     }
 
-    /// <summary>
-    /// This player's friends. Reached through <see cref="Arcane.Friends"/>.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="List"/> makes one synchronous loopback call — call it when a
-    /// menu opens or on a timer of your own, never from <c>Update</c>. The
-    /// desktop app caches the answer for 15 seconds, so a tighter timer buys
-    /// nothing.
-    ///
-    /// To follow presence live instead of re-listing, call
-    /// <see cref="Subscribe"/> once and handle <see cref="PresenceChanged"/>.
-    /// Nothing is collected until you subscribe.
-    /// </remarks>
+    /// <summary><see cref="List"/> blocks: not from Update (the desktop app caches 15 s). For live presence call <see cref="Subscribe"/>.</summary>
     public sealed class ArcaneFriends
     {
         internal ArcaneFriends()
         {
         }
 
-        /// <summary>A friend came online, went offline, started or stopped playing, or changed lobby.</summary>
-        /// <remarks>
-        /// Raised on Unity's main thread by <see cref="ArcaneRuntime"/>, once
-        /// you have called <see cref="Subscribe"/>. Handling this event is also
-        /// what turns the pump on: with no handler attached the queue is left
-        /// for <see cref="PollEvents"/> to drain yourself.
-        /// </remarks>
+        /// <summary>Raised on the main thread after <see cref="Subscribe"/>. With no handler, the queue is left to <see cref="PollEvents"/>.</summary>
         public event Action<ArcaneFriendEvent> PresenceChanged;
 
-        /// <summary>
-        /// Presence changes were lost before this client read them — re-read
-        /// <see cref="List"/>. Nothing else is implied.
-        /// </summary>
-        /// <remarks>Raised on Unity's main thread, like <see cref="PresenceChanged"/>.</remarks>
+        /// <summary>Events were lost: re-read <see cref="List"/>. Raised on the main thread.</summary>
         public event Action<ArcaneFriendEvent> ResyncRequested;
 
-        /// <summary>Start collecting presence changes on the SDK's background thread.</summary>
-        /// <remarks>
-        /// Call it once, when your friends UI opens and after <see cref="Arcane.Init"/>
-        /// succeeded: before that it does nothing. It never blocks and never
-        /// throws: a desktop app that predates the route retires collecting
-        /// silently, which shows up as <c>"unavailable"</c> in
-        /// <see cref="ArcaneSessionInfo.FriendEvents"/>. Calling it again is free.
-        /// </remarks>
+        /// <summary>Call after <see cref="Arcane.Init"/> (no-op before). Never blocks or throws; see <see cref="ArcaneSessionInfo.FriendEvents"/> for support.</summary>
         public void Subscribe()
         {
             if (!ArcaneNative.IsAvailable)
@@ -212,15 +155,7 @@ namespace ArcanePowered
             ArcaneNative.arcane_sdk_friends_subscribe();
         }
 
-        /// <summary>Take every presence change collected since the last call, oldest first.</summary>
-        /// <remarks>
-        /// Memory only — the SDK's background thread does the asking — so this
-        /// is cheap enough to call once a second. It <em>drains</em> the queue:
-        /// subscribe to <see cref="PresenceChanged"/> and let
-        /// <see cref="ArcaneRuntime"/> pump it, or attach no handler and call
-        /// this yourself. Doing both means each event reaches only one of them.
-        /// Always empty until <see cref="Subscribe"/> has been called.
-        /// </remarks>
+        /// <summary>Drains the queue (memory only); empty before <see cref="Subscribe"/>. With a handler attached the runtime drains it too, and each event reaches only one of you.</summary>
         public ArcaneFriendEvent[] PollEvents()
         {
             ArcaneJson root;
@@ -243,14 +178,6 @@ namespace ArcanePowered
             return events.ToArray();
         }
 
-        /// <summary>
-        /// Drain the queue and raise the C# events. Called by
-        /// <see cref="ArcaneRuntime"/> on the main thread.
-        /// </summary>
-        /// <remarks>
-        /// A no-op while nobody handles the events, so a game that drains with
-        /// <see cref="PollEvents"/> itself never has them taken from under it.
-        /// </remarks>
         internal void PumpEvents()
         {
             if (PresenceChanged == null && ResyncRequested == null)
@@ -277,11 +204,6 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>
-        /// Raise one handler chain. A subscriber that throws must not swallow
-        /// the events queued behind it, so the failure is reported and the pump
-        /// carries on.
-        /// </summary>
         private static void Raise(Action<ArcaneFriendEvent> handler, ArcaneFriendEvent friendEvent)
         {
             if (handler == null)
@@ -299,7 +221,7 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>The friends list, answering <see langword="false"/> instead of throwing.</summary>
+        /// <summary>Blocks: not from Update.</summary>
         public bool TryList(out ArcaneFriendList friends, out ArcaneError error)
         {
             friends = ArcaneFriendList.Empty();
@@ -324,7 +246,6 @@ namespace ArcanePowered
             return true;
         }
 
-        /// <summary>The friends list, throwing <see cref="ArcaneException"/> on failure.</summary>
         public ArcaneFriendList List()
         {
             ArcaneFriendList friends;
@@ -337,13 +258,7 @@ namespace ArcanePowered
             return friends;
         }
 
-        /// <summary>
-        /// Send a friend request, answering <see langword="false"/> instead of throwing.
-        /// </summary>
-        /// <remarks>
-        /// <paramref name="userId"/> is typically an <see cref="ArcaneLobbyMember.UserId"/>.
-        /// The request shows up in their launcher, where they accept it.
-        /// </remarks>
+        /// <summary>The request shows up in their launcher.</summary>
         public bool TrySendRequest(string userId, out ArcaneError error)
         {
             if (string.IsNullOrEmpty(userId))
@@ -369,7 +284,6 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>Send a friend request, throwing on failure.</summary>
         public void SendRequest(string userId)
         {
             ArcaneError error;
@@ -379,13 +293,7 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>Send a friend request on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="false"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background send; false on failure.</summary>
         public Task<bool> SendRequestAsync(string userId)
         {
             return Task.Run(() =>
@@ -395,13 +303,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>The friends list, fetched on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers an empty list and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="List"/>; empty on failure.</summary>
         public Task<ArcaneFriendList> ListAsync()
         {
             return Task.Run(() =>

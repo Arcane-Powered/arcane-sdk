@@ -5,17 +5,6 @@ using UnityEngine;
 
 namespace ArcanePowered.Editor
 {
-    /// <summary>
-    /// Points each imported <c>arcane_sdk</c> binary at the platform it was built
-    /// for.
-    /// </summary>
-    /// <remarks>
-    /// Unity's default for a freshly dropped native plugin is "compatible with
-    /// any platform", which puts a Windows DLL in a Linux build and fails at
-    /// load time. The extension says which platform a build is for, so the
-    /// import settings can too — and the settings are only touched when they are
-    /// wrong, so a deliberate change of yours survives the next reimport.
-    /// </remarks>
     internal sealed class ArcanePluginImporter : AssetPostprocessor
     {
         private const string PluginName = "arcane_sdk";
@@ -35,7 +24,6 @@ namespace ArcanePowered.Editor
             }
         }
 
-        /// <summary>Whether this asset is one of our native libraries.</summary>
         internal static bool IsArcanePlugin(string assetPath)
         {
             string name = Path.GetFileNameWithoutExtension(assetPath);
@@ -82,8 +70,7 @@ namespace ArcanePowered.Editor
                 default:
                     target = BuildTarget.StandaloneOSX;
                     editorOs = "OSX";
-                    // macOS ships as a universal binary, and an Apple Silicon
-                    // Editor must not be told the library is Intel-only.
+                    // Universal binary: do not mark it Intel-only.
                     editorCpu = "AnyCPU";
                     break;
             }

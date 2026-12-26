@@ -2,6 +2,22 @@
 
 This package tracks the version of the native SDK it wraps.
 
+## 0.22.0
+
+### Changed
+
+- Breaking: `Arcane.Init` and `Arcane.TryInit` take the game id. With
+  `AutoInitialize`, declare it with `Arcane.DeclareGame`.
+- Breaking: the Editor game id setting and `ArcaneErrorCode.MissingGameId` are
+  gone. An `ARCANE_GAME_ID` that differs from the id in code fails with
+  `InvalidGameId`.
+- Breaking: the SDK no longer reads signing keys from the player's disk.
+- Breaking: the C export `arcane_sdk_init` is now `arcane_sdk_init_game`.
+  Rebuild the native plugin.
+- A declared game is checked even with `AutoInitialize` off.
+- A title sold without DRM needs no other call: Arcane adds a proof file, and
+  `Arcane.DisconnectedReason` says why the game runs without Arcane.
+
 ## 0.21.0
 
 ### Changed

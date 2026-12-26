@@ -1,16 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-#
-# Build the native Arcane SDK libraries and stage them inside the Unreal Engine
-# plugin (Win64 MSVC, macOS universal, Linux x86_64), ready for source builds,
-# GitHub Releases, or Epic Fab packaging.
-#
-# Usage:
-#   bindings/unreal/build-plugins.sh
-#   bindings/unreal/build-plugins.sh --target x86_64-unknown-linux-gnu
-#   bindings/unreal/build-plugins.sh --target x86_64-pc-windows-msvc
-#   bindings/unreal/build-plugins.sh --target aarch64-apple-darwin --target x86_64-apple-darwin
-#   bindings/unreal/build-plugins.sh --package-fab ./arcane-sdk-unreal-fab.zip
+# Usage: build-plugins.sh [--target <triple>]... [--package-fab <out.zip>] [--dev-overrides]
+# --dev-overrides is for a dev or staging Arcane: never ship that build.
+# Pass both apple targets for a universal macOS dylib.
 
 set -euo pipefail
 
@@ -18,10 +10,15 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 plugin_root="$repo_root/bindings/unreal/ArcanePowered"
 third_party="$plugin_root/Source/ThirdParty/ArcaneSDK"
 targets=()
+features=()
 fab_zip=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --dev-overrides)
+      features=(--features dev-overrides)
+      shift
+      ;;
     --target)
       [[ $# -ge 2 ]] || { echo "error: --target needs a value" >&2; exit 2; }
       targets+=("$2")
@@ -42,6 +39,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ -n "$fab_zip" && ${#features[@]} -gt 0 ]]; then
+  echo "error: --package-fab refuses --dev-overrides" >&2
+  exit 2
+fi
 
 if [[ ${#targets[@]} -eq 0 ]]; then
   targets=("$(rustc -vV | awk '/^host:/ { print $2 }')")
@@ -69,7 +71,7 @@ platform_for() {
 built=()
 for target in "${targets[@]}"; do
   echo "==> cargo build --release --target $target"
-  (cd "$repo_root" && cargo build --release --target "$target")
+  (cd "$repo_root" && cargo build --release --target "$target" ${features[@]+"${features[@]}"})
   src="$repo_root/target/$target/release/$(artifact_for "$target")"
   [[ -f "$src" ]] || { echo "error: expected $src" >&2; exit 1; }
   built+=("$target|$src")

@@ -1,4 +1,3 @@
-# cbindgen configuration for the C ABI header.
 # Regenerate: .github/scripts/generate-header.sh
 
 language = "C"
@@ -31,7 +30,8 @@ include = [
   "ARCANE_NET_UNRELIABLE",
   "ARCANE_NET_PEER_HOST",
   "ARCANE_NET_PEER_ALL",
-  "arcane_sdk_init",
+  "arcane_sdk_init_game",
+  "arcane_sdk_disconnected_reason_json",
   "arcane_sdk_refresh",
   "arcane_sdk_shutdown",
   "arcane_sdk_frame",
@@ -66,7 +66,7 @@ include = [
   "arcane_sdk_last_error_json",
 ]
 item_types = ["constants", "functions"]
-# Rust-only; an unprefixed macro of this name would collide in a C project.
+# Unprefixed macros would collide in a C project.
 exclude = [
   "MAX_GAME_ID_LEN",
   "MAX_ACHIEVEMENT_KEY_LEN",

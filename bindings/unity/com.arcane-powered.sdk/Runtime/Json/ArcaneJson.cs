@@ -6,7 +6,6 @@ using System.Text;
 
 namespace ArcanePowered.Json
 {
-    /// <summary>What a <see cref="ArcaneJson"/> node holds.</summary>
     internal enum ArcaneJsonKind
     {
         Null,
@@ -17,18 +16,7 @@ namespace ArcanePowered.Json
         Object,
     }
 
-    /// <summary>
-    /// A tiny read-only JSON tree, enough for the documents the C ABI writes.
-    /// </summary>
-    /// <remarks>
-    /// Unity's <c>JsonUtility</c> cannot express what these documents need — a
-    /// <c>null</c> <c>unlocked_at</c> that is not zero, a <c>join_code</c> that
-    /// is absent rather than empty, events discriminated by a <c>type</c> field
-    /// — and pulling in a third-party serializer would put a dependency in
-    /// front of the SDK. Missing members read back as
-    /// <see cref="ArcaneJsonKind.Null"/> instead of throwing, so a document from
-    /// an older desktop app degrades to defaults rather than an exception.
-    /// </remarks>
+    // Hand-rolled: JsonUtility cannot tell null from 0, and the SDK takes no dependency.
     internal sealed class ArcaneJson
     {
         private static readonly ArcaneJson NullNode = new ArcaneJson(ArcaneJsonKind.Null);
@@ -79,13 +67,11 @@ namespace ArcanePowered.Json
             get { return _kind == ArcaneJsonKind.Null; }
         }
 
-        /// <summary>Members of an object, or an empty list for anything else.</summary>
         internal IList<ArcaneJson> Items
         {
             get { return _items ?? NoItems; }
         }
 
-        /// <summary>An object member, or a null node when it is absent.</summary>
         internal ArcaneJson this[string key]
         {
             get
@@ -100,19 +86,16 @@ namespace ArcanePowered.Json
             }
         }
 
-        /// <summary>The string value, or <paramref name="fallback"/> for any other kind.</summary>
         internal string AsString(string fallback = null)
         {
             return _kind == ArcaneJsonKind.String ? _text : fallback;
         }
 
-        /// <summary>The boolean value, or <paramref name="fallback"/> for any other kind.</summary>
         internal bool AsBool(bool fallback = false)
         {
             return _kind == ArcaneJsonKind.Bool ? _bool : fallback;
         }
 
-        /// <summary>The number as a 64-bit integer, or <paramref name="fallback"/>.</summary>
         internal long AsLong(long fallback = 0)
         {
             long parsed;
@@ -132,13 +115,11 @@ namespace ArcanePowered.Json
             return fallback;
         }
 
-        /// <summary>The number as a 64-bit integer, or <see langword="null"/> when it is JSON null or absent.</summary>
         internal long? AsNullableLong()
         {
             return _kind == ArcaneJsonKind.Number ? AsLong() : (long?)null;
         }
 
-        /// <summary>The number as a float, or <see langword="null"/> when it is JSON null or absent.</summary>
         internal float? AsNullableFloat()
         {
             double parsed;
@@ -151,7 +132,6 @@ namespace ArcanePowered.Json
             return null;
         }
 
-        /// <summary>Object members as key/value pairs, empty for any other kind.</summary>
         internal IEnumerable<KeyValuePair<string, ArcaneJson>> Members()
         {
             if (_members == null)
@@ -165,7 +145,6 @@ namespace ArcanePowered.Json
             }
         }
 
-        /// <summary>Parse a document, or throw <see cref="FormatException"/>.</summary>
         internal static ArcaneJson Parse(string text)
         {
             if (text == null)
@@ -185,7 +164,6 @@ namespace ArcanePowered.Json
             return value;
         }
 
-        /// <summary>Parse a document, answering <see langword="false"/> instead of throwing.</summary>
         internal static bool TryParse(string text, out ArcaneJson value)
         {
             try
@@ -242,7 +220,7 @@ namespace ArcanePowered.Json
 
         private static ArcaneJson ParseObject(string text, ref int index, int depth)
         {
-            index++; // '{'
+            index++;
             var members = new Dictionary<string, ArcaneJson>(StringComparer.Ordinal);
             SkipWhitespace(text, ref index);
 
@@ -295,7 +273,7 @@ namespace ArcanePowered.Json
 
         private static ArcaneJson ParseArray(string text, ref int index, int depth)
         {
-            index++; // '['
+            index++;
             var items = new List<ArcaneJson>();
             SkipWhitespace(text, ref index);
 
@@ -334,7 +312,7 @@ namespace ArcanePowered.Json
 
         private static string ParseString(string text, ref int index)
         {
-            index++; // opening quote
+            index++;
             var builder = new StringBuilder();
 
             while (true)
@@ -388,8 +366,6 @@ namespace ArcanePowered.Json
                             throw new FormatException("Malformed \\u escape at index " + index + ".");
                         }
 
-                        // Surrogate pairs arrive as two escapes; appending each
-                        // half in turn rebuilds the astral character.
                         builder.Append((char)code);
                         index += 4;
                         break;

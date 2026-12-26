@@ -1,20 +1,4 @@
-//! Friends: who this player has on Arcane, who is online, and who is in this
-//! game right now.
-//!
-//! Two ways in. [`Friends::list`] is **synchronous on the calling thread**
-//! — a single local loopback round trip, on the order of a millisecond. Call it
-//! when a menu opens or on a timer of your own, never from the render loop.
-//!
-//! The SDK keeps no list of its own: the Arcane desktop app caches for 15
-//! seconds and reports [`FriendList::stale`] when the answer came from that
-//! cache while it was offline. [`Friends::send_request`] asks someone met in a
-//! lobby to be friends; accepting, chat and the overlay stay in the launcher.
-//!
-//! [`Friends::subscribe`] is the other way: it arms the background session
-//! thread, which then collects presence changes from the Arcane desktop app,
-//! and [`Friends::poll_events`] drains them from memory. Use it to keep a
-//! friends panel live without re-listing on a timer. Nothing is polled until a
-//! game subscribes, so a title that never does pays nothing.
+//! Friends and their presence.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,47 +17,32 @@ const FRIENDS_PATH: &str = "/v1/friends";
 const FRIEND_REQUESTS_PATH: &str = "/v1/friends/requests";
 const EVENTS_PATH: &str = "/v1/friends/events";
 
-/// How often presence is collected once a game subscribed. One loopback call
-/// to a ring the desktop app already holds, so it costs no cloud traffic.
 const PRESENCE_POLL: Duration = Duration::from_secs(5);
 
-/// How long the desktop app keeps a presence event.
+// How long the desktop app keeps a presence event.
 const DESKTOP_EVENT_TTL: Duration = Duration::from_secs(300);
 
 const MAX_QUEUED_EVENTS: usize = 256;
 
-/// One friend of the signed-in Arcane account, with their presence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Friend {
-    /// The friend's Arcane account id — the value Arcane identifies them by.
     pub user_id: String,
-    /// Their display name on Arcane.
     pub pseudo: String,
-    /// Whether they are signed in to Arcane right now.
     pub online: bool,
-    /// Whether they are playing **this** title right now — the title named by
-    /// `ARCANE_GAME_ID`.
+    /// Playing this title.
     pub in_game: bool,
-    /// Whether [`Friend::lobby_id`] has a free slot. Check it before joining
-    /// with [`crate::P2p::join`].
+    /// Their lobby has a free slot.
     pub joinable: bool,
-    /// The lobby they are in, when it is a lobby of this title other than a
-    /// `code` lobby, full or not. `None` otherwise, including for a lobby of
-    /// another title.
+    /// Their lobby of this title; `None` for a `code` lobby.
     pub lobby_id: Option<String>,
-    /// The title they are playing, whichever it is, or `None` when they are
-    /// not in a game. `in_game` is this compared against `ARCANE_GAME_ID`;
-    /// this field is what tells "online" apart from "busy in another game".
+    /// The title they are playing, whichever it is.
     pub playing_game_id: Option<String>,
 }
 
-/// What the Arcane desktop app knows about this player's friends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FriendList {
-    /// The friends, in the order the desktop app returned them.
     pub friends: Vec<Friend>,
-    /// Whether the desktop app answered from its cache because it is offline.
-    /// The list is still usable — presence may simply be a few minutes old.
+    /// Served from the desktop app's cache while offline.
     pub stale: bool,
 }
 
@@ -103,50 +72,34 @@ struct WireFriend {
 #[derive(Debug, Deserialize)]
 struct WireOk {}
 
-/// One thing that changed about a friend since the last drain.
-///
-/// Delivered by [`Friends::poll_events`], newest last. Presence is the only
-/// thing a game is told about: friend requests, chat and lobbies are launcher
-/// or [`crate::P2p`] concerns.
+/// A presence change, from [`Friends::poll_events`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FriendEvent {
-    /// A friend came online, went offline, or started or stopped playing, or
-    /// changed lobby.
+    /// Online state, game or lobby changed.
     PresenceChanged {
-        /// The friend this is about — the id [`Friend::user_id`] carries.
         user_id: String,
-        /// Whether they are signed in to Arcane right now.
         online: bool,
-        /// The title they are playing, or `None`.
         playing_game_id: Option<String>,
-        /// Whether that title is this one.
         in_game: bool,
-        /// Whether `lobby_id` has a free slot, like [`Friend::joinable`].
         joinable: bool,
-        /// Their lobby of this title, like [`Friend::lobby_id`].
         lobby_id: Option<String>,
     },
-    /// Presence changes were lost before this client read them, so what the
-    /// game built up from earlier events may be wrong. Re-read
-    /// [`Friends::list`]; nothing else is implied.
+    /// Changes were lost: re-read [`Friends::list`].
     Resync,
 }
 
-/// Whether the session thread is collecting presence changes for this game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresencePollingState {
-    /// Nothing is collected: the game never called [`Friends::subscribe`], or
-    /// the play session itself is off, so no thread is running to collect with.
+    /// Never subscribed, or the play session is off.
     Off,
-    /// Armed: the session thread asks for presence changes every 5 seconds.
+    /// Polled every 5 seconds.
     Active,
-    /// The Arcane desktop app predates the route. Collecting stopped and will
-    /// not restart for this client.
+    /// The desktop app does not support it.
     Unavailable,
 }
 
 impl PresencePollingState {
-    /// Stable wire string: `"off"`, `"active"`, `"unavailable"`.
+    /// `"off"`, `"active"` or `"unavailable"`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -166,9 +119,7 @@ impl std::fmt::Display for PresencePollingState {
 struct Shared {
     polling: PresencePollingState,
     cursor: Option<u64>,
-    /// The last poll failed. The desktop app may have restarted with ids
-    /// counting from 1 again, or another account signed in, so the cursor was
-    /// dropped and the next answer opens with a resync.
+    // A failed poll drops the cursor: a restarted desktop app counts ids from 1 again.
     lost: bool,
     last_resync: Option<(u64, Instant)>,
     events: VecDeque<(u64, FriendEvent)>,
@@ -183,9 +134,6 @@ impl Shared {
     }
 }
 
-/// What the game and the `arcane-session` thread share about presence: the
-/// arming flag, the cursor into the desktop app's ring, and the queue waiting
-/// to be drained.
 #[derive(Debug)]
 pub(crate) struct FriendsState {
     armed: AtomicBool,
@@ -209,8 +157,6 @@ impl FriendsState {
         }
     }
 
-    /// Let the session thread be woken on arming instead of waiting out a
-    /// sleep of up to a minute.
     pub(crate) fn set_waker(&self, waker: Weak<SessionInner>) {
         *self.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
     }
@@ -231,8 +177,6 @@ impl FriendsState {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Start collecting, unless a `feature_unavailable` already retired it for
-    /// this client.
     fn arm(&self) {
         if self.armed.load(Ordering::Relaxed) {
             return;
@@ -260,9 +204,7 @@ impl FriendsState {
         shared.events.drain(..).map(|(_, event)| event).collect()
     }
 
-    /// The queued events as C ABI JSON, and the sequence number of the last one
-    /// rendered, so the caller drops exactly those once they are safely in the
-    /// buffer and nothing queued in between is lost.
+    // Returns the last sequence rendered so the caller drops only what it wrote.
     pub(crate) fn events_json(&self) -> (String, Option<u64>) {
         let shared = self.lock();
         let rendered = render_events(shared.events.iter().map(|(_, event)| event));
@@ -292,8 +234,7 @@ impl FriendsState {
             while shared.events.len() >= MAX_QUEUED_EVENTS {
                 shared.events.pop_front();
             }
-            // Takes the sequence number of the event it replaces, so `discard`
-            // still sees an ordered queue.
+            // Reuse the replaced event's sequence so `discard` sees an ordered queue.
             let seq = shared.events.front().map_or(0, |(seq, _)| seq - 1);
             shared.events.push_front((seq, FriendEvent::Resync));
         }
@@ -305,9 +246,7 @@ impl FriendsState {
         shared.lost = true;
     }
 
-    /// Whether this answer calls for a resync. The desktop app repeats
-    /// `dropped` for as long as the cursor stays behind what it evicted, which
-    /// without a new event is every poll: one resync is enough.
+    // `dropped` repeats on every poll while the cursor lags: resync once.
     fn needs_resync(&self, dropped: bool, now: Instant) -> bool {
         let mut shared = self.lock();
         let after = shared.cursor.unwrap_or(0);
@@ -321,12 +260,10 @@ impl FriendsState {
         lost || (dropped && !repeated)
     }
 
-    /// How long the session thread waits before asking again.
     pub(crate) fn poll_period(&self, tick: Duration) -> Duration {
         PRESENCE_POLL.min(tick)
     }
 
-    /// Retire collecting for good: the desktop app does not know the route.
     fn retire(&self) {
         let mut shared = self.lock();
         self.armed.store(false, Ordering::Relaxed);
@@ -383,11 +320,6 @@ fn events_path(cursor: Option<u64>) -> String {
     }
 }
 
-/// One round of presence polling, called by the `arcane-session` thread.
-///
-/// Returns the failure to record on the session, if any. A
-/// `feature_unavailable` is not one: it retires polling silently and shows up
-/// as [`PresencePollingState::Unavailable`] in the session snapshot instead.
 pub(crate) fn poll_once(game_id: &str, state: &FriendsState) -> Option<SdkError> {
     let cursor = state.lock().cursor;
     let response: WireEvents = match get_json(&events_path(cursor), CALL_TIMEOUT) {
@@ -404,8 +336,7 @@ pub(crate) fn poll_once(game_id: &str, state: &FriendsState) -> Option<SdkError>
     };
 
     let mut events: Vec<FriendEvent> = Vec::new();
-    // A resync is delivered before the events of the same answer, so a game
-    // that re-reads the list still applies what came after it.
+    // The resync goes before the events of the same answer.
     if state.needs_resync(response.dropped, Instant::now()) {
         events.push(FriendEvent::Resync);
     }
@@ -419,15 +350,13 @@ pub(crate) fn poll_once(game_id: &str, state: &FriendsState) -> Option<SdkError>
     None
 }
 
-/// The friends accessor, borrowed from the client for one call.
-///
-/// Build it with [`crate::ArcaneClient::friends`]; it holds no state of its own,
-/// so keeping one around buys nothing.
+/// Friends calls, from [`crate::ArcaneClient::friends`].
 #[derive(Debug)]
 pub struct Friends<'a> {
     game_id: &'a str,
     user_id: Option<&'a str>,
     state: &'a FriendsState,
+    disconnected: Option<&'a SdkError>,
 }
 
 impl<'a> Friends<'a> {
@@ -440,22 +369,20 @@ impl<'a> Friends<'a> {
             game_id,
             user_id,
             state,
+            disconnected: None,
         }
     }
 
-    /// This player's friends, each with `online` and `in_game`.
-    ///
-    /// One synchronous loopback round trip. The Arcane desktop app caches the
-    /// list for 15 seconds and sets [`FriendList::stale`] when it served an
-    /// older copy while offline, so calling this on a menu or a timer of a few
-    /// seconds is fine — calling it per frame is not.
+    pub(crate) fn disconnected_by(mut self, reason: Option<&'a SdkError>) -> Self {
+        self.disconnected = reason;
+        self
+    }
+
+    /// Blocking loopback call, cached 15 s by the desktop app: not for every frame.
     ///
     /// # Errors
     ///
-    /// `not_authenticated` when nobody is signed in, `network_required` under
-    /// `ARCANE_OFFLINE_ONLY` (raised before any call), `arcane_unavailable` when
-    /// the desktop app is not running, `feature_unavailable` when it predates
-    /// the route.
+    /// `not_authenticated`, `network_required`, `arcane_unavailable`, `feature_unavailable`.
     pub fn list(&self) -> Result<FriendList, SdkError> {
         self.guard_offline("Listing friends")?;
 
@@ -465,18 +392,12 @@ impl<'a> Friends<'a> {
         Ok(map_list(response, self.game_id))
     }
 
-    /// Ask another player to be friends on Arcane — typically someone met in
-    /// a lobby, whose id is [`crate::LobbyMember::user_id`].
-    ///
-    /// The request shows up in their launcher, where they accept or decline
-    /// it. One synchronous loopback round trip.
+    /// Sends a friend request, accepted or declined in the launcher. Blocking.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for a malformed id or for this player's own id
-    /// (raised before any call), `user_not_found`, `already_friends` when you
-    /// are friends or a request is already pending either way, plus the codes
-    /// of [`Friends::list`].
+    /// `invalid_argument` (bad or own id), `user_not_found`, `already_friends` (or pending),
+    /// plus the codes of [`Friends::list`].
     pub fn send_request(&self, user_id: &str) -> Result<(), SdkError> {
         validate_id("user_id", user_id)?;
         if self
@@ -497,33 +418,13 @@ impl<'a> Friends<'a> {
         Ok(())
     }
 
-    /// Start collecting presence changes on the background session thread.
-    ///
-    /// Call it once, when your friends UI opens. From then on the
-    /// `arcane-session` thread asks the Arcane desktop app what changed every
-    /// 5 seconds, and [`Friends::poll_events`] hands you the result. Calling
-    /// it again is free.
-    ///
-    /// This never blocks and never fails: if the desktop app predates the
-    /// route, collecting retires itself silently and
-    /// [`crate::SessionSnapshot::friend_events`] reports
-    /// [`PresencePollingState::Unavailable`]. Under `ARCANE_OFFLINE_ONLY`, or
-    /// with the play session off, there is no thread to collect with and the
-    /// state stays [`PresencePollingState::Off`].
+    /// Starts collecting presence changes in the background. Never blocks or fails.
     pub fn subscribe(&self) {
         self.state.arm();
     }
 
-    /// Take every presence change collected since the last call, oldest first.
-    ///
-    /// Reads memory only — no I/O, no failure, no callback and no extra
-    /// thread — so it is safe to call from a UI tick. Events accumulate only
-    /// once the game has called [`Friends::subscribe`]; without it this is
-    /// always empty.
-    ///
-    /// At most 256 events are kept. Beyond that the oldest are dropped and a
-    /// [`FriendEvent::Resync`] arrives in their place, meaning: re-read
-    /// [`Friends::list`], your picture may have drifted.
+    /// Takes the changes collected since the last call, oldest first. No I/O.
+    /// Empty without [`Friends::subscribe`]; past 256, the oldest become a [`FriendEvent::Resync`].
     pub fn poll_events(&self) -> Vec<FriendEvent> {
         self.state.take_events()
     }
@@ -537,6 +438,9 @@ impl<'a> Friends<'a> {
     }
 
     fn guard_offline(&self, action: &str) -> Result<(), SdkError> {
+        if let Some(reason) = self.disconnected {
+            return Err(SdkError::disconnected(reason));
+        }
         if !offline_only() {
             return Ok(());
         }
@@ -574,7 +478,6 @@ fn map_list(wire: WireFriendList, game_id: &str) -> FriendList {
     }
 }
 
-/// A game never sees a lobby of another title.
 fn own_title_lobby(
     in_game: bool,
     joinable: bool,
@@ -584,13 +487,11 @@ fn own_title_lobby(
     (joinable && lobby_id.is_some(), lobby_id)
 }
 
-/// A friend is in this game when the title they are playing is this title.
 fn is_in_game(playing_game_id: Option<&str>, game_id: &str) -> bool {
     playing_game_id == Some(game_id)
 }
 
-/// The C ABI rendering, in the field order the header and the docs promise —
-/// which `serde_json::json!` would not keep, as it sorts its keys.
+// Not `json!`: it sorts keys, and the header fixes their order.
 #[derive(Serialize)]
 struct JsonFriendList<'a> {
     friends: Vec<JsonFriend<'a>>,
@@ -608,14 +509,11 @@ struct JsonFriend<'a> {
     playing_game_id: Option<&'a str>,
 }
 
-/// The C ABI rendering: an object with an `events` array, the same envelope as
-/// the lobby feed, so an engine binding reads both the same way.
 #[derive(Serialize)]
 struct JsonEvents<'a> {
     events: Vec<JsonEvent<'a>>,
 }
 
-/// One event, in the field order the header promises.
 #[derive(Serialize)]
 struct JsonEvent<'a> {
     #[serde(rename = "type")]
@@ -803,7 +701,6 @@ mod tests {
             list.friends[0].playing_game_id.as_deref(),
             Some("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413")
         );
-        // Online, playing, but not here — the case `in_game` alone cannot tell.
         assert!(list.friends[1].online);
         assert!(!list.friends[1].in_game);
         assert_eq!(

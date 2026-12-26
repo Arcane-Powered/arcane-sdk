@@ -1,15 +1,5 @@
-//! Coop network: reliable and unreliable messages between the members of a
-//! lobby, with no port to open.
-//!
-//! The Arcane desktop app runs the WebRTC links — direct first, through a TURN
-//! relay when a direct path cannot be found — and hands the game two loopback
-//! sockets: TCP for the reliable channel, UDP for the unreliable one. The game
-//! never sees an address, an ICE candidate or a relay credential.
-//!
-//! The topology is a star around the lobby host: a member talks to the host,
-//! the host talks to everyone. Peers are numbered by the desktop app; the
-//! number arrives with [`NetEvent::PeerConnected`] and stays the same for the
-//! whole session.
+//! Coop network: messages between lobby members, with no port to open.
+//! Star topology around the host. See `documentation/concepts/coop-network.mdx`.
 
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
@@ -26,10 +16,9 @@ use crate::desktop::{offline_only, post_json, DesktopCall, GAMES_PATH_PREFIX};
 use crate::error::SdkError;
 use crate::p2p::validate_id;
 
-/// Largest message on [`Channel::Unreliable`], in bytes. Bigger ones are
-/// refused before they leave the game.
+/// In bytes.
 pub const MAX_UNRELIABLE_MESSAGE: usize = 1200;
-/// Largest message on [`Channel::Reliable`], in bytes.
+/// In bytes.
 pub const MAX_RELIABLE_MESSAGE: usize = 65535;
 
 const FRAME_VERSION: u8 = 1;
@@ -55,14 +44,11 @@ const MAX_INBOX_MESSAGES: usize = 4096;
 const MESSAGE_OVERHEAD_BYTES: usize = 64;
 const MAX_INBOX_EVENTS: usize = 1024;
 
-/// Which of the two channels a message travels on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {
-    /// Ordered and retransmitted until delivered. For state that must arrive:
-    /// chat, inventory, match results.
+    /// Ordered, retransmitted until delivered.
     Reliable,
-    /// Unordered and never retransmitted: a lost message stays lost. For state
-    /// that the next one replaces: positions, inputs.
+    /// Unordered, never retransmitted.
     Unreliable,
 }
 
@@ -75,16 +61,12 @@ impl Channel {
     }
 }
 
-/// Who a message is sent to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Peer {
-    /// The lobby host. What a member almost always sends to.
     Host,
-    /// Every connected peer. Only the host can broadcast; from a member it
-    /// reaches the host alone.
+    /// Every peer, from the host; only the host, from a member.
     All,
-    /// One peer, by the number [`NetEvent::PeerConnected`] gave it. A member
-    /// can only reach the host this way.
+    /// A number from [`NetEvent::PeerConnected`]; a member can only reach the host.
     Index(u16),
 }
 
@@ -102,14 +84,13 @@ impl Peer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Route {
-    /// Straight between the two machines.
+    /// Peer to peer.
     Direct,
-    /// Through Arcane's TURN relay, because no direct path was found.
+    /// Through Arcane's TURN relay.
     Relayed,
 }
 
 impl Route {
-    /// Stable wire string: `direct` or `relayed`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Direct => "direct",
@@ -118,12 +99,9 @@ impl Route {
     }
 }
 
-/// How to open the coop network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NetOptions {
-    /// Whether a link may fall back to Arcane's TURN relay when no direct
-    /// path exists. `false` keeps every link direct: a pair of players that
-    /// cannot connect directly gets [`NetEvent::RelayRefused`] instead.
+    /// `false` keeps links direct; unreachable pairs get [`NetEvent::RelayRefused`].
     pub allow_relay: bool,
 }
 
@@ -133,27 +111,23 @@ impl Default for NetOptions {
     }
 }
 
-/// One message received from a peer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetMessage {
-    /// The sender's peer number.
     pub peer: u16,
     pub channel: Channel,
     pub data: Vec<u8>,
 }
 
-/// What happened to the network since the last [`Net::poll_events`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum NetEvent {
-    /// A link to `user_id` is up. `peer` is the number to send to.
+    /// `peer` is the number to send to, stable for the session.
     PeerConnected {
         peer: u16,
         user_id: String,
         route: Route,
         is_host: bool,
     },
-    /// The link's measured quality moved: a new route, a round trip that
-    /// changed by more than 20 %, or loss crossing 2 % or 10 %.
+    /// Route changed, round trip moved over 20 %, or loss crossed 2 % or 10 %.
     Quality {
         peer: u16,
         user_id: String,
@@ -162,22 +136,15 @@ pub enum NetEvent {
         loss_pct: f64,
         jitter_ms: Option<f64>,
     },
-    /// The link to `user_id` is gone: the player left, the lobby closed, or
-    /// every attempt to connect failed.
+    /// The player left, the lobby closed, or connecting failed.
     PeerDisconnected {
         peer: u16,
         user_id: String,
         reason: String,
     },
-    /// No direct path to `user_id`, and the relay was refused by
-    /// [`NetOptions::allow_relay`] on one side.
+    /// No direct path, and one side refused the relay.
     RelayRefused { peer: u16, user_id: String },
-    /// The desktop app closed the network: the play session ended, the lobby
-    /// closed, the app quit, or [`Net::close`] was called. The reason is
-    /// `host_changed` when the lobby's host left and the lobby passed to
-    /// another member (see [`crate::HostLeave::Transfer`]): the network runs
-    /// through the host, so open it again on the same lobby. What became of the
-    /// match is the game's own business.
+    /// The network closed. On `host_changed`, open it again on the same lobby.
     Closed { reason: String },
 }
 
@@ -339,35 +306,38 @@ impl NetState {
     }
 }
 
-/// The coop network of this game. Get it from
-/// [`ArcaneClient::net`](crate::ArcaneClient::net).
 pub struct Net<'a> {
     game_id: &'a str,
     state: &'a NetState,
+    disconnected: Option<&'a SdkError>,
 }
 
 impl<'a> Net<'a> {
     pub(crate) fn new(game_id: &'a str, state: &'a NetState) -> Self {
-        Self { game_id, state }
+        Self {
+            game_id,
+            state,
+            disconnected: None,
+        }
     }
 
-    /// Open the network on a lobby this player already created or joined.
-    ///
-    /// One synchronous loopback round trip, then two local connections. It
-    /// returns once the game is attached to the desktop app; links to the
-    /// other members come up afterwards and are announced by
-    /// [`NetEvent::PeerConnected`]. Opening again replaces the previous
-    /// network.
+    pub(crate) fn disconnected_by(mut self, reason: Option<&'a SdkError>) -> Self {
+        self.disconnected = reason;
+        self
+    }
+
+    /// Opens the network on a lobby this player is in. Blocking. Replaces any open one.
+    /// Peers connect afterwards: wait for [`NetEvent::PeerConnected`].
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for a malformed lobby id (raised before any call),
-    /// `not_in_lobby`, `no_open_session`, `lobby_not_found`, `lobby_closed`,
-    /// `network_required` (offline, or under `ARCANE_OFFLINE_ONLY`),
-    /// `arcane_unavailable`, `feature_unavailable` when the desktop app
-    /// predates the coop network.
+    /// `invalid_argument`, `not_in_lobby`, `no_open_session`, `lobby_not_found`, `lobby_closed`,
+    /// `network_required`, `arcane_unavailable`, `feature_unavailable`.
     pub fn open(&self, lobby_id: &str, options: NetOptions) -> Result<(), SdkError> {
         validate_id("lobby_id", lobby_id)?;
+        if let Some(reason) = self.disconnected {
+            return Err(SdkError::disconnected(reason));
+        }
         if offline_only() {
             return Err(SdkError::network_required(
                 "Opening the coop network needs the Arcane desktop app.",
@@ -387,18 +357,11 @@ impl<'a> Net<'a> {
         Ok(())
     }
 
-    /// Send one message.
-    ///
-    /// Writes to a loopback socket and returns; it never waits on the other
-    /// player. A message to a peer that is not connected is dropped by the
-    /// desktop app without an error.
+    /// Sends without waiting for the peer. To an unconnected peer, silently dropped.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` when `data` is longer than the channel allows
-    /// ([`MAX_RELIABLE_MESSAGE`] or [`MAX_UNRELIABLE_MESSAGE`]),
-    /// `lobby_closed` when the network is not open,
-    /// `arcane_unavailable` when the local socket fails.
+    /// `invalid_argument` (too large), `lobby_closed` (not open), `arcane_unavailable`.
     pub fn send(&self, peer: Peer, channel: Channel, data: &[u8]) -> Result<(), SdkError> {
         if data.len() > channel.limit() {
             return Err(
@@ -425,11 +388,8 @@ impl<'a> Net<'a> {
         })
     }
 
-    /// Take the next received message, or `None` when there is none.
-    ///
-    /// Reads memory only. Drain it every frame: past 64 MiB waiting, new
-    /// unreliable messages are dropped and a reliable one closes the network
-    /// with the reason `receive_overflow`.
+    /// Next received message. Drain every frame: past 4096 messages or 64 MiB waiting,
+    /// unreliable ones are dropped and a reliable one closes the network (`receive_overflow`).
     pub fn receive(&self) -> Option<NetMessage> {
         let link = self.state.current()?;
         let mut inbox = link.inbox.lock().unwrap_or_else(|e| e.into_inner());
@@ -439,7 +399,7 @@ impl<'a> Net<'a> {
         Some(message)
     }
 
-    /// Take every event since the last call. Reads memory only.
+    /// Events since the last call. No I/O.
     pub fn poll_events(&self) -> Vec<NetEvent> {
         let Some(link) = self.state.current() else {
             return Vec::new();
@@ -493,17 +453,12 @@ impl<'a> Net<'a> {
         }
     }
 
-    /// Whether the network is open and attached to the desktop app.
+    /// Open and attached to the desktop app.
     pub fn is_open(&self) -> bool {
         self.state.current().is_some_and(|link| link.is_running())
     }
 
-    /// Close the network: every link drops, for this player only.
-    ///
-    /// Does nothing when the network was never opened. Otherwise one loopback round
-    /// trip of at most 2 seconds, best effort: the local sockets are closed
-    /// whatever the desktop app answers. Messages not yet received are
-    /// discarded.
+    /// Drops every link of this player and discards unread messages. Blocks up to 2 s.
     pub fn close(&self) {
         let Some(link) = self.state.replace(None) else {
             return;
@@ -737,8 +692,7 @@ fn handle_frame(link: &Link, kind: u8, peer: u16, data: &[u8], channel: Channel)
     let Ok(body) = serde_json::from_slice::<WirePeer>(data) else {
         return;
     };
-    // The desktop app's last word before it closes the socket. An older one
-    // just closes it, which reads as `desktop_closed`.
+    // Older desktop apps just close the socket, which reads as `desktop_closed`.
     if kind == KIND_CLOSED {
         if !body.reason.is_empty() {
             link.stop(&body.reason);

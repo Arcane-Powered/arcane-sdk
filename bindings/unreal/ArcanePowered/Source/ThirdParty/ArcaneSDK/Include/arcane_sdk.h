@@ -13,38 +13,35 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-// Most key / value pairs a lobby carries in its metadata.
 #define MAX_LOBBY_METADATA_PAIRS 16
 
-// Longest metadata key, in bytes: lowercase ASCII letters, digits and `_`.
+// In bytes: lowercase ASCII, digits and `_`.
 #define MAX_LOBBY_METADATA_KEY_LEN 32
 
-// Longest metadata value, in characters.
+// In characters.
 #define MAX_LOBBY_METADATA_VALUE_LEN 128
 
-// Largest lobby metadata set, in bytes of its JSON object.
+// Size of the whole metadata JSON object, in bytes.
 #define MAX_LOBBY_METADATA_BYTES 2048
 
-// Most lobbies one [`P2p::search`] returns.
 #define MAX_LOBBY_SEARCH_RESULTS 50
 
-// Maximum length of a save slot name, in bytes.
 #define MAX_SAVE_SLOT_LEN 64
 
-// Maximum payload size of a single save slot (32 MiB).
 #define MAX_SAVE_SLOT_BYTES ((32 * 1024) * 1024)
 
-// Maximum number of save slots per game.
 #define MAX_SAVE_SLOTS 8
 
-// Action return codes.
+// Actions return 0, 1 (bad argument or not initialised) or 2 (SDK error, `code: message` in `err_buf`).
+// Calls marked "Blocks" wait on the Arcane app: never call them from the render loop.
 #define ARCANE_OK 0
 
 #define ARCANE_ERR_ARGUMENT 1
 
 #define ARCANE_ERR_SDK 2
 
-// Getter return codes (negative).
+// Getters return bytes written (without NUL) or a negative code; on `-3` string getters leave `buf` empty.
+// `arcane_sdk_last_error_json` is per thread: read it on the thread that made the call.
 #define ARCANE_ERR_NOT_INITIALIZED -1
 
 #define ARCANE_ERR_BAD_BUFFER -2
@@ -55,12 +52,10 @@
 
 #define ARCANE_ERR_NOT_FOUND -5
 
-// `arcane_sdk_ownership` results.
 #define ARCANE_OWNERSHIP_OWNED 0
 
 #define ARCANE_OWNERSHIP_DRM_DISABLED 1
 
-// `arcane_sdk_lobby_create` visibility values.
 #define ARCANE_LOBBY_FRIENDS 0
 
 #define ARCANE_LOBBY_CODE 1
@@ -83,217 +78,113 @@
 extern "C" {
 #endif // __cplusplus
 
-// Whether an achievement is unlocked, from the cache the last
-// `arcane_sdk_achievements_json` call filled.
-//
-// Reads memory only. Returns 1 (unlocked), 0 (locked), `-1` when the client is
-// not initialised, `-2` when `key` is null or not UTF-8, and `-4` when the SDK
-// has nothing to answer with: the list was never loaded, or it did not carry
-// this key.
-//
+// 1 unlocked, 0 locked, from memory. `-1` not initialised, `-2` bad `key`,
+// `-4` list not loaded or key not in it.
 // # Safety
-//
-// `key` must be a valid NUL-terminated C string.
+// `key`: null or NUL-terminated.
 int arcane_sdk_achievement_is_unlocked(const char *key);
 
-// Unlock an achievement for the signed-in player.
-//
-// `key` is the achievement key from the Arcane portal, NUL-terminated UTF-8.
-// Idempotent — call it every time the condition holds. One synchronous loopback
-// call, so never call it from the render loop.
-//
-// Returns 0 on success (including an already-unlocked or queued answer), 1 if
-// `key` is null or not UTF-8 or the client is not initialised, 2 on an SDK
-// error written to `err_buf` as `"code: message"`.
-//
+// Unlock an achievement; safe to repeat. Blocks.
+// Returns 0 (also already unlocked or queued), 1 or 2.
 // # Safety
-//
-// `key` must be a valid NUL-terminated C string. `err_buf` must be null or
-// point to at least `err_len` writable bytes.
+// `key`: null or NUL-terminated. `err_buf`: null or `err_len` writable bytes.
 int arcane_sdk_achievement_unlock(const char *key, char *err_buf, size_t err_len);
 
-// Write every achievement of this title as JSON into `buf`:
-// `{"achievements":[{"key","title","description","icon_url","hidden","unlocked_at"}]}`.
-//
-// `unlocked_at` is a Unix timestamp, or `null` while the achievement is locked.
-// This makes one synchronous loopback call — call it on a loading screen or the
-// achievements screen, never from the render loop. It also fills the cache
-// `arcane_sdk_achievement_is_unlocked` reads.
-//
-// Returns the bytes written, or `-1` when not initialised, `-2` / `-3` for the
-// buffer, `-4` when the call failed — the failure is then readable with
-// `arcane_sdk_last_error_json`.
-//
+// `{"achievements":[{"key","title","description","icon_url","hidden","unlocked_at"}]}`; `unlocked_at` null if locked.
+// Fills the cache for `arcane_sdk_achievement_is_unlocked`. Blocks. Getter codes.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
-int arcane_sdk_achievements_json(char *buf, size_t len);
+// `buf`: null or `len` writable bytes.
 
-// Unix timestamp of the last successful check, or -1 when not initialised.
+int arcane_sdk_achievements_json(char *buf,
+                                 size_t len);
+
+// Last successful check (Unix seconds), or -1 when not initialised.
 long long arcane_sdk_checked_at(void);
 
-// Write the device fingerprint into `buf` — this machine *and* this account.
-//
-// Derived from the account key, not the hardware: the same machine reports a
-// different value for a different signed-in account. Empty when DRM is off for
-// the title and no fingerprint is cached yet.
-//
+// Fingerprint of this machine and account (changes with the account).
+// Empty when none is known.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes.
 int arcane_sdk_device_hash(char *buf, size_t len);
 
-// Count one rendered frame, for FPS sampling. Call once per frame.
-//
-// Outside a sampling window this is a relaxed atomic load; inside one it adds a
-// relaxed increment. Does nothing before `arcane_sdk_init` succeeds.
+// Why the client is disconnected, as error JSON. `-4` when it is connected.
+// # Safety
+// `buf`: null or `len` writable bytes.
+int arcane_sdk_disconnected_reason_json(char *buf, size_t len);
+
+// Count one rendered frame for FPS sampling; call once per frame. No-op before init.
 void arcane_sdk_frame(void);
 
-// Write the friend presence changes collected since the last call into `buf`,
-// oldest first: `{"events":[…]}`, the same envelope as the lobby feed.
-//
-// Each entry is `{"type":"presence","user_id","online","in_game",
-// "playing_game_id","joinable","lobby_id"}`, or `{"type":"resync"}` when
-// changes were lost before this client read them — re-read
-// `arcane_sdk_friends_json` on one, nothing else is implied. `playing_game_id`
-// and `lobby_id` are absent when the friend has none.
-//
-// Reads memory only — the `arcane-session` thread does the asking, armed by
-// `arcane_sdk_friends_subscribe`. Without that call this is always `[]`.
-//
-// The queue is drained **only** once the JSON is safely in `buf`: a `-3` keeps
-// every event so you can retry with a larger buffer.
-//
-// Returns the bytes written, or `-1` when not initialised, `-2` / `-3` for the
-// buffer.
-//
+// Drain presence changes as `{"events":[…]}`; needs `arcane_sdk_friends_subscribe`. `-3` keeps them all.
+// `presence` entries are a friend's new state; on `resync`, re-read `arcane_sdk_friends_json`.
+// Fields: documentation/reference/c-abi.mdx. Getter codes.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
-int arcane_sdk_friend_events_json(char *buf, size_t len);
+// `buf`: null or `len` writable bytes.
 
-// Send a friend request to another Arcane account, typically a lobby member.
-//
-// `user_id` is NUL-terminated UTF-8. One synchronous loopback call. Returns 0
-// on success, 1 on a null / non-UTF-8 argument or before init, 2 on an SDK
-// error written to `err_buf` as `"code: message"` — `user_not_found`, or
-// `already_friends` when you are friends or a request is already pending.
-//
+int arcane_sdk_friend_events_json(char *buf,
+                                  size_t len);
+
+// Send a friend request. Blocks. Returns 0, 1 or 2
+// (`user_not_found`, `already_friends` also when a request is pending).
 // # Safety
-//
-// `user_id` must be a valid NUL-terminated C string.
-// `err_buf` must be null or point to at least `err_len` writable bytes.
+// `user_id`: null or NUL-terminated. `err_buf`: null or `err_len` writable bytes.
 int arcane_sdk_friend_request(const char *user_id, char *err_buf, size_t err_len);
 
-// Write this player's friends as JSON into `buf`:
-// `{"friends":[{"user_id","pseudo","online","in_game","joinable","lobby_id",
-// "playing_game_id"}],"stale":bool}`.
-//
-// `in_game` is `true` for a friend playing this title right now. `lobby_id`
-// (else `null`) is their lobby of this title other than a `code` lobby, full or
-// not, and `joinable` is `true` when it also has a free slot: check it before
-// passing `lobby_id` to `arcane_sdk_lobby_join`. `playing_game_id` names
-// whatever title they are in, `null` when none. `stale` is
-// `true` when the Arcane desktop app answered from its cache because it is
-// offline. This makes one synchronous loopback call — call it when a menu
-// opens or on a timer of your own, never from the render loop.
-//
-// Returns the bytes written, or `-1` when not initialised, `-2` / `-3` for the
-// buffer, `-4` when the call failed — the failure is then readable with
-// `arcane_sdk_last_error_json`.
-//
+// `{"friends":[{"user_id","pseudo","online","in_game","joinable","lobby_id","playing_game_id"}],"stale"}`. Blocks.
+// Check `joinable` before joining `lobby_id`; `stale` means a cached answer. Getter codes.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
-int arcane_sdk_friends_json(char *buf, size_t len);
+// `buf`: null or `len` writable bytes.
 
-// Start collecting friend presence changes on the background session thread.
-//
-// Call it once when your friends UI opens; after that
-// `arcane_sdk_friend_events_json` hands you what changed. Calling it again is
-// free. Nothing is collected until you do, so a game that never calls this
-// pays nothing.
-//
-// Returns `0` on success, or `1` when not initialised — then readable with
-// `arcane_sdk_last_error_json`. It never fails otherwise: a desktop app that
-// predates the route retires collecting silently, which shows up as
-// `"friend_events":"unavailable"` in `arcane_sdk_session_json`.
+int arcane_sdk_friends_json(char *buf,
+                            size_t len);
+
+// Start collecting presence changes; safe to repeat. Returns 0, or 1 when not initialised.
+// An old desktop app shows as `"friend_events":"unavailable"` in `arcane_sdk_session_json`.
 int arcane_sdk_friends_subscribe(void);
 
-// Write the game id this client was initialised with into `buf`.
-//
+// The id given to `arcane_sdk_init_game`.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes.
 int arcane_sdk_game_id(char *buf, size_t len);
 
-// Verify ownership and build the process-wide client. Call once at launch.
-//
-// You pass no id: Arcane Powered puts the game id of this title in
-// `ARCANE_GAME_ID` and the signed-in account in `ARCANE_USER_ID` when it
-// launches the game, and the SDK reads both. For local development you set
-// them yourself.
-//
-// Returns 0 on success, 2 on an SDK error written to `err_buf` as
-// `"code: message"` — `missing_game_id` when `ARCANE_GAME_ID` is not set.
-//
+// Verify ownership and create the client. Call once at launch with the title's game id written in your code.
+// Returns 0, 1 (`game_id` null or not UTF-8) or 2.
+// With a DRM-free proof, may return 0 disconnected: see `arcane_sdk_disconnected_reason_json`.
+// Blocks, for tens of seconds if Arcane has to be started.
 // # Safety
-//
-// `err_buf` must be null or point to at least `err_len` writable bytes.
-int arcane_sdk_init(char *err_buf, size_t err_len);
+// `game_id`: null or a NUL-terminated string. `err_buf`: null or `err_len` writable bytes.
 
-// Whether a client is currently initialised. Returns 1 or 0.
+int arcane_sdk_init_game(const char *game_id,
+                         char *err_buf,
+                         size_t err_len);
+
+// 1 if a client exists, else 0.
 int arcane_sdk_is_initialized(void);
 
-// Write the last error as JSON into `buf`:
-// `{"code","message","hint","retryable","context"}`.
-//
-// Returns -4 when no error has been recorded since the last success.
-//
+// `{"code","message","hint","retryable","context"}` of this thread's last error.
+// `-4` when there is none.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes.
 int arcane_sdk_last_error_json(char *buf, size_t len);
 
-// Write the join code this game was launched with into `buf`.
-//
-// Set when the player started the game from a friend's "Join" in the
-// launcher. Read from the Arcane desktop app on the first call and cached for
-// the process; `-4` when there is none, when the desktop app predates the
-// route, or in offline-only mode. 8 bytes is enough.
-//
+// Join code from a launcher "Join"; 8 bytes is enough. Blocks until Arcane answers once, then cached.
+// `-4` when there is none. Getter codes.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
-int arcane_sdk_launch_join_code(char *buf, size_t len);
+// `buf`: null or `len` writable bytes.
 
-// Close a lobby this player hosts. Its members get a `lobby_closed` event.
-//
-// Same return values as `arcane_sdk_lobby_invite`.
-//
+int arcane_sdk_launch_join_code(char *buf,
+                                size_t len);
+
+// Close a hosted lobby. Blocks. Returns 0, 1 or 2.
 // # Safety
-//
-// `lobby_id` must be a valid NUL-terminated C string. `err_buf` must be null
-// or point to at least `err_len` writable bytes.
+// `lobby_id`: null or NUL-terminated. `err_buf`: null or `err_len` writable bytes.
 int arcane_sdk_lobby_close(const char *lobby_id, char *err_buf, size_t err_len);
 
-// Open a lobby with this player as its host and write it as JSON into `buf`.
-//
-// `visibility` is `ARCANE_LOBBY_FRIENDS` (0), `ARCANE_LOBBY_CODE` (1),
-// `ARCANE_LOBBY_FRIENDS_AND_CODE` (2) or `ARCANE_LOBBY_PUBLIC` (3). `payload_b64` is your connection blob,
-// base64-encoded, at most 4096 raw bytes — null means no payload. The JSON is
-// `{"lobby_id","join_code","host_user_id","host_payload","members":[{"user_id",
-// "pseudo","payload"}],"max_players","metadata":{},"host_leave":"close"}`, payloads base64.
-//
-// One synchronous loopback call — never from the render loop. Returns the
-// bytes written, or `-1` when not initialised, `-2` on a bad argument or
-// buffer, `-3` when the buffer is too small, `-4` when the call failed — then
-// readable with `arcane_sdk_last_error_json`.
-//
+// Host a lobby (`ARCANE_LOBBY_*`; `payload_b64` null or base64 of up to 4096 bytes) and write it as JSON. Blocks.
+// `{"lobby_id","join_code","host_user_id","host_payload","members","max_players","metadata","host_leave"}`
+// Getter codes: `-2` bad argument, `-4` call failed.
 // # Safety
-//
-// `payload_b64` must be null or a valid NUL-terminated C string. `buf` must be
-// null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes; strings: null or NUL-terminated.
 
 int arcane_sdk_lobby_create(uint8_t max_players,
                             int visibility,
@@ -301,218 +192,115 @@ int arcane_sdk_lobby_create(uint8_t max_players,
                             char *buf,
                             size_t len);
 
-// Open a lobby from a JSON options object and write it as JSON into `buf`.
-//
-// `options_json` is `{"max_players":4,"visibility":"public","payload":"<base64>",
-// "metadata":{"mode":"coop"},"host_leave":"transfer"}` — `visibility` is `friends`,
-// `code`, `friends_and_code` or `public`; `payload`, `metadata` and `host_leave`
-// (`close`, the default, or `transfer`) are optional. A
-// `public` lobby is listed by `arcane_sdk_lobby_search` to every player who
-// owns the game. Same JSON out, return values and threading rules as
-// `arcane_sdk_lobby_create`, with `"metadata"` and `"host_leave"` added: the lobby
-// JSON carries `"host_leave"` too, and `host_changed` events exist.
-//
+// `arcane_sdk_lobby_create` from `{"max_players","visibility","payload","metadata","host_leave"}`; last three optional.
+// `visibility`: `friends` | `code` | `friends_and_code` | `public` (searchable by every owner).
+// `host_leave`: `close` (default) | `transfer`.
+// Blocks.
 // # Safety
-//
-// `options_json` must be null or a valid NUL-terminated C string. `buf` must
-// be null or point to at least `len` writable bytes.
-int arcane_sdk_lobby_create_json(const char *options_json, char *buf, size_t len);
+// `buf`: null or `len` writable bytes; strings: null or NUL-terminated.
 
-// Write the lobby events collected since the last call as JSON into `buf`, and
-// drop them:
-// `{"events":[{"type":"invite|member_joined|member_left|host_changed|lobby_closed|lobby_updated","lobby_id",…}]}`.
-//
-// Reads memory only — the `arcane-session` thread does the polling, armed by
-// the first lobby call. Payloads are base64. `member_joined` carries
-// `user_id`, `pseudo` and `payload`; `invite` carries `join_code`,
-// `from_user_id` and `pseudo`; `member_left` carries `user_id`; `host_changed`
-// carries `user_id`, the new host.
-//
-// The queue is drained **only** once the JSON is safely in `buf`: a `-3` keeps
-// every event so you can retry with a larger buffer.
-//
+int arcane_sdk_lobby_create_json(const char *options_json,
+                                 char *buf,
+                                 size_t len);
+
+// Drain lobby events as `{"events":[{"type","lobby_id",…}]}`, from memory; `-3` keeps them all.
+// `invite` | `member_joined` | `member_left` | `host_changed` | `lobby_closed` | `lobby_updated` | `resync` (no `lobby_id`).
+// Fields: documentation/reference/c-abi.mdx.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes.
 
 int arcane_sdk_lobby_events_json(char *buf,
                                  size_t len);
 
-// Read a lobby as Arcane knows it right now and write it as JSON into `buf`.
-//
-// Use it after a `resync` event, or whenever you would rather ask than replay
-// events. Same JSON, return values and threading rules as
-// `arcane_sdk_lobby_create`; it joins nothing and leaves nothing.
-//
+// Read a lobby's current state, e.g. after a `resync` event. Blocks.
+// Same output and codes as `arcane_sdk_lobby_create`.
 // # Safety
-//
-// `lobby_id` must be null or a valid NUL-terminated C string. `buf` must be
-// null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes; strings: null or NUL-terminated.
 int arcane_sdk_lobby_get(const char *lobby_id, char *buf, size_t len);
 
-// Invite one friend to a lobby.
-//
-// Both ids are NUL-terminated UTF-8. One synchronous loopback call. Returns 0
-// on success, 1 on a null / non-UTF-8 argument or before init, 2 on an SDK
-// error written to `err_buf` as `"code: message"` — `not_friends` when that
-// account is not a friend.
-//
+// Invite a friend. Blocks. Returns 0, 1 or 2 (`not_friends`).
 // # Safety
-//
-// `lobby_id` and `to_user_id` must be valid NUL-terminated C strings.
-// `err_buf` must be null or point to at least `err_len` writable bytes.
+// Ids: null or NUL-terminated. `err_buf`: null or `err_len` writable bytes.
 
 int arcane_sdk_lobby_invite(const char *lobby_id,
                             const char *to_user_id,
                             char *err_buf,
                             size_t err_len);
 
-// Join a lobby by id — what an invite event carries — and write it as JSON
-// into `buf`.
-//
-// Same JSON, return values and threading rules as `arcane_sdk_lobby_create`.
-//
+// Join by lobby id (from an invite). Blocks. Same output and codes as `arcane_sdk_lobby_create`.
 // # Safety
-//
-// `lobby_id` and `payload_b64` must be null or valid NUL-terminated C strings.
-// `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes; strings: null or NUL-terminated.
 int arcane_sdk_lobby_join(const char *lobby_id, const char *payload_b64, char *buf, size_t len);
 
-// Join the lobby a six-character code points at, and write it as JSON into
-// `buf`.
-//
-// The code is uppercased before it is checked. Same JSON, return values and
-// threading rules as `arcane_sdk_lobby_create`; a malformed code gives `-4`
-// with `invalid_argument` in `arcane_sdk_last_error_json`, raised before any
-// call.
-//
+// Join by six-character code (any case). Blocks.
+// Same output and codes as `arcane_sdk_lobby_create`; a malformed code is `-4` `invalid_argument`.
 // # Safety
-//
-// `join_code` and `payload_b64` must be null or valid NUL-terminated C
-// strings. `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes; strings: null or NUL-terminated.
 
 int arcane_sdk_lobby_join_code(const char *join_code,
                                const char *payload_b64,
                                char *buf,
                                size_t len);
 
-// Leave a lobby. The host of a `close` lobby ends it; in a `transfer` lobby the
-// longest-standing member becomes host.
-//
-// Same return values as `arcane_sdk_lobby_invite`.
-//
+// Leave a lobby. A leaving host ends a `close` lobby; a `transfer` lobby gets a new host.
+// Blocks. Returns 0, 1 or 2.
 // # Safety
-//
-// `lobby_id` must be a valid NUL-terminated C string. `err_buf` must be null
-// or point to at least `err_len` writable bytes.
+// `lobby_id`: null or NUL-terminated. `err_buf`: null or `err_len` writable bytes.
 int arcane_sdk_lobby_leave(const char *lobby_id, char *err_buf, size_t err_len);
 
-// List the open public lobbies of this game and write them as JSON into
-// `buf`.
-//
-// `query_json` is `{"filters":{"mode":"coop"},"has_free_slot":true,"limit":20}`,
-// every field optional; null means no filter, free slots only, 20 results.
-// Lobbies hosted by a friend come first, then the newest. The JSON is
-// `{"lobbies":[{"lobby_id","host_user_id","host_pseudo","members",
-// "max_players","metadata","host_is_friend"}]}` — join one with
-// `arcane_sdk_lobby_join`. Same return values and threading rules as
-// `arcane_sdk_lobby_create`.
-//
+// Public lobbies, friends' first. `query_json`: null or `{"filters","has_free_slot","limit"}` (default: free slots, 20).
+// `{"lobbies":[{"lobby_id","host_user_id","host_pseudo","members","max_players","metadata","host_is_friend"}]}`
+// Blocks. Getter codes.
 // # Safety
-//
-// `query_json` must be null or a valid NUL-terminated C string. `buf` must be
-// null or point to at least `len` writable bytes.
-int arcane_sdk_lobby_search(const char *query_json, char *buf, size_t len);
+// `buf`: null or `len` writable bytes; strings: null or NUL-terminated.
 
-// Replace the metadata of a lobby this player hosts, and write the lobby as
-// JSON into `buf`.
-//
-// `metadata_json` is `{"metadata":{"map":"harbor","mode":"coop"}}`: the whole
-// set, not a patch — `{}` clears it. The other members get a `lobby_updated`
-// event. Same return values as `arcane_sdk_lobby_create`; a caller that is
-// not the host gets `-4` with `not_host`.
-//
+int arcane_sdk_lobby_search(const char *query_json,
+                            char *buf,
+                            size_t len);
+
+// Replace (not patch) a hosted lobby's metadata with `{"metadata":{…}}`; `{}` clears. Blocks.
+// Writes the lobby as `arcane_sdk_lobby_create` does; `-4` `not_host` if not the host.
 // # Safety
-//
-// `lobby_id` and `metadata_json` must be null or valid NUL-terminated C
-// strings. `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes; strings: null or NUL-terminated.
 
 int arcane_sdk_lobby_set_metadata(const char *lobby_id,
                                   const char *metadata_json,
                                   char *buf,
                                   size_t len);
 
-// Close the coop network for this player. Messages not yet received are
-// discarded. Best effort, one loopback call; does nothing before init.
+// Close the coop network and drop unread messages. Blocks. No-op before init.
 void arcane_sdk_net_close(void);
 
-// Write the coop network events collected since the last call as JSON into
-// `buf`, and drop them: `{"events":[{"type":"peer_connected|quality|
-// peer_disconnected|relay_refused|closed",…}]}`.
-//
-// `peer_connected` carries `peer`, `user_id`, `route` (`direct` | `relayed`)
-// and `is_host`; `quality` carries `peer`, `user_id`, `route`, `rtt_ms`,
-// `loss_pct` and `jitter_ms` (`null` until measured); `peer_disconnected`
-// carries `peer`, `user_id` and `reason`; `relay_refused` carries `peer` and
-// `user_id`; `closed` carries `reason`. Reads memory only. On `-3` every event
-// is kept so you can retry with a larger buffer.
-//
+// Drain network events as `{"events":[{"type",…}]}`, from memory; `-3` keeps them all.
+// `peer_connected` | `quality` | `peer_disconnected` | `relay_refused` | `closed`.
+// Fields: documentation/reference/c-abi.mdx.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes.
 int arcane_sdk_net_events_json(char *buf, size_t len);
 
-// Whether the coop network is open and attached. Returns 1 or 0.
+// 1 if the coop network is open, else 0.
 int arcane_sdk_net_is_open(void);
 
-// Open the coop network on a lobby this player already created or joined.
-//
-// `lobby_id` is NUL-terminated UTF-8. `allow_relay` is 1 to let a link fall
-// back to Arcane's relay when no direct path exists, 0 to keep every link
-// direct. One synchronous loopback call, then two local connections; links to
-// the other members come up afterwards, as `peer_connected` events. Opening
-// again replaces the previous network.
-//
-// Returns 0 on success, 1 on a null / non-UTF-8 argument or before init, 2 on
-// an SDK error written to `err_buf` as `"code: message"` — `not_in_lobby`,
-// `no_open_session`, `network_required`, `feature_unavailable`.
-//
+// Open the coop network on a joined lobby; `allow_relay` 0 keeps links direct. Peers arrive as `peer_connected`.
+// Blocks. Returns 0, 1 or 2 (`not_in_lobby`, `no_open_session`, `network_required`, `feature_unavailable`).
 // # Safety
-//
-// `lobby_id` must be a valid NUL-terminated C string. `err_buf` must be null
-// or point to at least `err_len` writable bytes.
-int arcane_sdk_net_open(const char *lobby_id, int allow_relay, char *err_buf, size_t err_len);
+// `lobby_id`: null or NUL-terminated. `err_buf`: null or `err_len` writable bytes.
 
-// Take the next received message into `buf`.
-//
-// Reads memory only — call it in a loop every frame until it answers `-4`.
-// Writes the sender's peer number into `peer_out` and its channel into
-// `channel_out` (either may be null), and returns the message length, which
-// can be 0. Returns `-1` before init, `-2` on a null `buf` with a non-zero
-// `len`, `-3` when the next message is longer than `len` (it is kept; 65535
-// bytes always fit), `-4` when nothing is waiting.
-//
+int arcane_sdk_net_open(const char *lobby_id,
+                        int allow_relay,
+                        char *err_buf,
+                        size_t err_len);
+
+// Take the next message, from memory; call each frame until `-4`. Returns its length (may be 0).
+// `-3`: longer than `len`, message kept (65535 always fits). Other getter codes apply.
 // # Safety
-//
-// `buf` must point to at least `len` writable bytes (or be null with `len`
-// 0). `peer_out` and `channel_out` must be null or valid for one write.
+// `buf`: `len` writable bytes (null if 0); `peer_out`, `channel_out`: null or writable.
 int arcane_sdk_net_receive(uint16_t *peer_out, int *channel_out, uint8_t *buf, size_t len);
 
-// Send one message on the coop network.
-//
-// `peer` is a peer number from a `peer_connected` event,
-// `ARCANE_NET_PEER_HOST` or `ARCANE_NET_PEER_ALL` (the host only). `channel`
-// is `ARCANE_NET_RELIABLE` (at most 65535 bytes) or `ARCANE_NET_UNRELIABLE`
-// (at most 1200 bytes). Writes to a local socket and returns; it never waits
-// on the other player.
-//
-// Returns 0 on success, 1 on a bad argument or before init, 2 on an SDK error
-// written to `err_buf` — `lobby_closed` when the network is not open.
-//
+// Send to a peer number or `ARCANE_NET_PEER_*` (`ALL` from a member reaches the host only); never waits on the other player.
+// Max 65535 bytes reliable, 1200 unreliable. Returns 0, 1 or 2 (`lobby_closed`: network not open).
 // # Safety
-//
-// `data` must be null with `data_len` 0, or point to `data_len` readable
-// bytes. `err_buf` must be null or point to at least `err_len` writable bytes.
+// `data`: `data_len` readable bytes (null if 0). `err_buf`: null or `err_len` writable bytes.
 
 int arcane_sdk_net_send(uint16_t peer,
                         int channel,
@@ -521,97 +309,53 @@ int arcane_sdk_net_send(uint16_t peer,
                         char *err_buf,
                         size_t err_len);
 
-// Ownership as of the last check.
-//
-// Returns 0 (owned), 1 (DRM disabled for this title), or -1 if not initialised.
+// 0 owned, 1 DRM disabled, -1 not initialised.
 int arcane_sdk_ownership(void);
 
-// Re-run the ownership check against Arcane desktop and update the client.
-//
-// Returns 0 on success, 1 if the client is not initialised, 2 on an SDK error.
-// On failure the client keeps its previous state.
-//
+// Re-check ownership. Returns 0, 1 (not initialised) or 2; a failure keeps the previous state.
+// Blocks.
 // # Safety
-//
-// `err_buf` must be null or point to at least `err_len` writable bytes.
+// `err_buf`: null or `err_len` writable bytes.
 int arcane_sdk_refresh(char *err_buf, size_t err_len);
 
-// Delete a save slot.
-//
-// One synchronous loopback call — never from the render loop. Returns `0` on
-// success (even if the slot did not exist), `1` on a bad argument, `2` on an
-// SDK error written into `err_buf` and `arcane_sdk_last_error_json`.
-//
+// Delete a slot; a missing one is success. Blocks.
+// Returns 0, 1 (bad argument) or 2 (SDK error, including not initialised).
 // # Safety
-//
-// `slot` must be a valid NUL-terminated C string. `err_buf` must be null or
-// point to at least `err_len` writable bytes.
+// `slot`: null or NUL-terminated. `err_buf`: null or `err_len` writable bytes.
 int arcane_sdk_saves_delete(const char *slot, char *err_buf, size_t err_len);
 
-// Trigger an immediate cloud sync check for this game's saves.
-//
-// One synchronous loopback call — never from the render loop. Returns `0` on
-// success, `2` on an SDK error written into `err_buf` and
-// `arcane_sdk_last_error_json`.
-//
+// Trigger a cloud sync check. Blocks. Returns 0 or 2 (including not initialised).
 // # Safety
-//
-// `err_buf` must be null or point to at least `err_len` writable bytes.
+// `err_buf`: null or `err_len` writable bytes.
 int arcane_sdk_saves_flush(char *err_buf, size_t err_len);
 
-// List all save slots for this game as JSON into `buf`:
-// `{"slots":[{"slot":"slot-1","size_bytes":128,"updated_at":"..."}]}`.
-//
-// One synchronous loopback call — never from the render loop. Returns bytes
-// written (>= 0), or `-1` not initialised, `-2` bad buffer, `-3` buffer too
-// small, `-4` SDK error (readable with `arcane_sdk_last_error_json`).
-//
+// `{"slots":[{"slot","size_bytes","updated_at"}]}`. Blocks. Getter codes, `-4` SDK error.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes.
 int arcane_sdk_saves_list_json(char *buf, size_t len);
 
-// Read the raw bytes of a save slot into `buf`.
-//
-// One synchronous loopback call — never from the render loop.
-// Returns the byte count written (>= 0) on success, or:
-// - `-1` when not initialised;
-// - `-2` when `slot` is null or invalid UTF-8;
-// - `-3` when `buf` is too small (`*out_size`, if non-null, receives the
-//   required byte length so the caller can allocate and retry);
-// - `-4` when an SDK error occurred (readable with
-//   `arcane_sdk_last_error_json`): the slot may exist, so never treat it as
-//   "no save";
-// - `-5` when the slot does not exist (`*out_size`, if non-null, is `0`).
-//
+// Read a slot. Blocks. Returns byte count, `-1`, `-2` (bad `slot`), `-3` (`*out_size` = size needed),
+// `-5` no such slot, `-4` SDK error: the slot may exist, never treat it as "no save".
 // # Safety
-//
-// `slot` must be a valid NUL-terminated C string. `buf` must be null or point
-// to at least `len` writable bytes. `out_size` must be null or writable.
-int arcane_sdk_saves_read(const char *slot, uint8_t *buf, size_t len, size_t *out_size);
+// `slot`: null or NUL-terminated; `buf`: null or `len` writable bytes; `out_size`: null or writable.
 
-// Write the cloud-save sync status as JSON into `buf`:
-// `{"status":"synced","cloud_enabled":true,"message":null}`.
-//
-// `status` is one of `synced`, `syncing`, `conflict`, `offline`, `quota`.
-// Returns bytes written (>= 0), or `-1` / `-2` / `-3` / `-4`.
-//
-// # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
-int arcane_sdk_saves_status_json(char *buf, size_t len);
+int arcane_sdk_saves_read(const char *slot,
+                          uint8_t *buf,
+                          size_t len,
+                          size_t *out_size);
 
-// Atomically write `data_len` bytes to a save slot (32 MiB max, 8 slots max).
-//
-// One synchronous loopback call — never from the render loop. Returns `0` on
-// success, `1` on a bad argument, `2` on an SDK error written into `err_buf`
-// and `arcane_sdk_last_error_json`.
-//
+// `{"status","cloud_enabled","message"}`; `status`: `synced` | `syncing` | `conflict` | `offline` | `quota`.
+// Blocks. Getter codes.
 // # Safety
-//
-// `slot` must be a valid NUL-terminated C string. `data` must point to at
-// least `data_len` readable bytes (or be null when `data_len == 0`). `err_buf`
-// must be null or point to at least `err_len` writable bytes.
+// `buf`: null or `len` writable bytes.
+
+int arcane_sdk_saves_status_json(char *buf,
+                                 size_t len);
+
+// Atomically write a slot (32 MiB, 8 slots max). Blocks.
+// Returns 0, 1 (bad argument) or 2 (SDK error, including not initialised).
+// # Safety
+// `slot`: null or NUL-terminated; `data`: `data_len` readable bytes; `err_buf`: null or `err_len` writable bytes.
 
 int arcane_sdk_saves_write(const char *slot,
                            const uint8_t *data,
@@ -619,45 +363,30 @@ int arcane_sdk_saves_write(const char *slot,
                            char *err_buf,
                            size_t err_len);
 
-// Write the play session state as JSON into `buf`:
-// `{"session_id","tracking","played_seconds","fps_sampling","samples_taken","last_fps_avg"}`.
-//
-// `tracking` is `"active"`, `"pending"` or `"disabled"`. 256 bytes is enough.
-//
+// `{"session_id","tracking","played_seconds","fps_sampling","samples_taken","last_fps_avg","lobby_events","friend_events"}`.
+// `tracking`: `active` | `pending` | `disabled`.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
-int arcane_sdk_session_json(char *buf, size_t len);
+// `buf`: null or `len` writable bytes.
 
-// Record the current display settings, attached to the FPS samples that follow.
-//
-// Both strings are NUL-terminated UTF-8, for example `"2560x1440"` and
-// `"high"`. Empty strings clear the values. Never call this from the render
-// loop — it takes a short lock.
-//
-// Returns 0 on success, 1 on a null / non-UTF-8 argument or when the client is
-// not initialised.
-//
+int arcane_sdk_session_json(char *buf,
+                            size_t len);
+
+// Attach resolution and preset to FPS samples (empty clears). Returns 0 or 1.
+// Takes a lock: not for the render loop.
 // # Safety
-//
-// `resolution` and `preset` must be valid NUL-terminated C strings.
+// Both arguments: null or NUL-terminated strings.
 int arcane_sdk_set_graphics(const char *resolution, const char *preset);
 
-// End the play session and drop the client.
-//
-// Reports the final playtime to the Arcane desktop app with a 2-second timeout,
-// then releases the singleton. Call it when the game exits; it is also what you
-// want on an editor play-mode reload.
+// Report final playtime and drop the client. Call on game exit and editor play-mode reload.
+// Blocks.
 void arcane_sdk_shutdown(void);
 
-// Unix timestamp of the ownership ticket's expiry, or -1 when unknown.
+// Ticket expiry (Unix seconds), or -1 when unknown.
 long long arcane_sdk_ticket_expires_at(void);
 
-// Write the signed-in Arcane account id into `buf`.
-//
+// Signed-in account id; `-4` when unknown.
 // # Safety
-//
-// `buf` must be null or point to at least `len` writable bytes.
+// `buf`: null or `len` writable bytes.
 int arcane_sdk_user_id(char *buf, size_t len);
 
 #ifdef __cplusplus

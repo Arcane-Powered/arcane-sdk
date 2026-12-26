@@ -10,11 +10,6 @@ using UnityEngine.Networking;
 
 namespace ArcanePowered.Editor
 {
-    /// <summary>
-    /// <b>Tools ▸ Arcane Powered ▸ Install native plugins</b>: downloads the
-    /// Windows, macOS and Linux libraries built for this package version from
-    /// its GitHub release, so no Rust toolchain is needed.
-    /// </summary>
     internal static class ArcanePluginInstaller
     {
         private const string ArchiveName = "arcane-sdk-unity-plugins.zip";

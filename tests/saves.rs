@@ -1,5 +1,3 @@
-//! End-to-end loopback tests for the cloud saves Rust API and C ABI.
-
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -20,6 +18,8 @@ k/rKqhYBgk+LxyHx9OlwZnXGNs+Ew+eGZUatvFi0TdCSkcb6an0Z5ZPD
 -----END PRIVATE KEY-----";
 const PUBLIC_X: &str = "wVJ8bVORd6tZyom0zAuxczVyf74tp5P6yqoWAYJPi8c";
 const PUBLIC_Y: &str = "IfH06XBmdcY2z4TD54ZlRq28WLRN0JKRxvpqfRnlk8M";
+
+const GAME_ID: &str = "test-saves-game";
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -283,27 +283,24 @@ fn saves_round_trip_list_read_write_delete_status_flush() {
     let server = MockSavesServer::start();
 
     std::env::set_var("ARCANE_DRM_ROOT", dir.path());
-    std::env::set_var("ARCANE_GAME_ID", "test-saves-game");
+    std::env::set_var("ARCANE_GAME_ID", GAME_ID);
     std::env::set_var("ARCANE_USER_ID", "user-1");
     std::env::set_var("ARCANE_SDK_TOKEN", "tok-saves");
     std::env::set_var("ARCANE_SDK_PORT", server.port.to_string());
     std::env::remove_var("ARCANE_OFFLINE_ONLY");
 
-    let client = ArcaneClient::init().expect("init against mock loopback");
+    let client = ArcaneClient::init(GAME_ID).expect("init against mock loopback");
     let saves = client.saves();
 
-    // Missing slot returns Ok(None)
     assert_eq!(saves.read("slot-1").unwrap(), None);
     assert!(saves.list().unwrap().is_empty());
 
-    // Write + read + list
     let written = saves.write("slot-1", b"hello arcane saves").unwrap();
     assert_eq!(written.slot, "slot-1");
     assert_eq!(written.size_bytes, 18);
     assert_eq!(saves.read("slot-1").unwrap().as_deref(), Some(&b"hello arcane saves"[..]));
     assert_eq!(saves.list().unwrap().len(), 1);
 
-    // Status + flush
     let st = saves.status().unwrap();
     assert_eq!(st.status, SaveSyncState::Synced);
     assert!(st.cloud_enabled);
@@ -315,12 +312,11 @@ fn saves_round_trip_list_read_write_delete_status_flush() {
     assert!(flush.queued);
     assert_eq!(*server.flushed.lock().unwrap(), 1);
 
-    // Delete
     assert!(saves.delete("slot-1").unwrap());
     assert!(!saves.delete("slot-1").unwrap());
     assert_eq!(saves.read("slot-1").unwrap(), None);
 
-    // Verify 8-slot limit error mapping
+    // The 8-slot limit.
     for i in 1..=8 {
         saves.write(&format!("slot-{i}"), b"x").unwrap();
     }

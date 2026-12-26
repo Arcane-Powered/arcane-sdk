@@ -5,6 +5,12 @@
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 
+namespace
+{
+	const FString Placeholder = TEXT("your-game-id");
+	const FString SampleGameId = Placeholder;
+}
+
 void AArcaneSampleGameMode::BeginPlay()
 {
 	Super::BeginPlay();
@@ -13,6 +19,12 @@ void AArcaneSampleGameMode::BeginPlay()
 	{
 		Arcane->OnLobbyEvent.AddDynamic(this, &AArcaneSampleGameMode::HandleLobbyEvent);
 		Arcane->OnNetMessage.AddDynamic(this, &AArcaneSampleGameMode::HandleNetMessage);
+
+		FArcaneError Err;
+		if (SampleGameId != Placeholder && !Arcane->IsInitialized() && !Arcane->TryInitialize(SampleGameId, Err))
+		{
+			LogScreen(FString::Printf(TEXT("Init failed: [%s] %s"), *Err.CodeName, *Err.Message), FColor::Red);
+		}
 	}
 
 	ArcaneStatus();

@@ -29,6 +29,35 @@ void UMyGameInstance::StartArcane()
 }
 ```
 
+## Starting the SDK
+
+Declare your game id in your game instance's `Init`, before `Super::Init()`:
+
+```cpp
+void UMyGameInstance::Init()
+{
+    UArcaneSubsystem::DeclareGame(TEXT("your-game-id"));
+    Super::Init();
+}
+```
+
+Without it the subsystem does not initialise and logs one line. A Blueprint-only project calls `TryInitialize` with the id.
+
+Then block the game on any failure. A disconnected DRM-free client is initialised, so it plays.
+
+```cpp
+UArcaneSubsystem* Arcane = GetGameInstance()->GetSubsystem<UArcaneSubsystem>();
+if (!Arcane || !Arcane->IsInitialized())
+{
+    ShowBlocked();
+    return;
+}
+```
+
+## Titles sold without DRM
+
+There is nothing to do: Arcane adds a proof file to the install folder. Without Arcane the game still starts, `GetDisconnectedReason` says why, and online calls and saves fail. Keep your own local save. A copy sold elsewhere than Arcane has no proof. See [Titles sold without DRM](/concepts/ownership#titles-sold-without-drm).
+
 ## Blueprints
 
 Every blocking loopback operation has a non-blocking `UBlueprintAsyncActionBase` node under the **Arcane** category so your game thread never stalls:
@@ -42,7 +71,7 @@ Every blocking loopback operation has a non-blocking `UBlueprintAsyncActionBase`
 
 ## Sample project
 
-Open `bindings/unreal/Samples/ArcaneSample/ArcaneSample.uproject` (UE 4.27 or any UE 5.x). Press **Play** and open the console (`~`) to test:
+Open `bindings/unreal/Samples/ArcaneSample/ArcaneSample.uproject` (UE 4.27 or any UE 5.x). Set `SampleGameId` in `ArcaneSampleGameMode.cpp` to your game id first. Then press **Play** and open the console (`~`) to test:
 
 - `ArcaneStatus` — shows ownership, `UserId`, `GameId`, and launch join code
 - `ArcaneUnlock first-blood` — unlocks an achievement

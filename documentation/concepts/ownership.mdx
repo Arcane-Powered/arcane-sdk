@@ -4,29 +4,29 @@ description: "How ArcaneClient::init checks ownership, and when DRM is skipped."
 keywords: ["ownership", "ArcaneClient", "drm", "game id", "portal", "session"]
 ---
 
-**Building the client is the ownership check.** `ArcaneClient::init` runs it once at launch, for the title named in `ARCANE_GAME_ID`; you do not add a second ownership step, and you pass nothing.
+**Building the client is the ownership check.** `ArcaneClient::init` runs it once at launch, for the game id you write in your code. You do not add a second ownership step.
 
 Init asks the Arcane desktop app first, on loopback (`127.0.0.1:39284`), and opens Arcane via the `arcane-powered://` deep link if the app is not running. A launch mints a fresh ticket — that is what the launch is for. The local cache answers exactly one case: the desktop app is running and tells the SDK it cannot reach the cloud.
 
 ## Game id
 
-The **game id** Arcane Powered hands your process in `ARCANE_GAME_ID` is the id of your title in the Arcane portal. It keys the local flag and ticket files, names the title in every desktop route, and must match the ticket's `gid` claim.
+The **game id** is the id of your title in the Arcane portal. You write it in your code and pass it to `init`. It names the ticket file, names the title in every desktop route, and must match the ticket's `gid` claim.
 
-It is read and validated before any I/O: unset or empty is `missing_game_id`; ASCII letters, digits, `_`, `-`, `.`, at most 256 bytes, and anything else is `invalid_game_id`. During [local development](/concepts/local-development) you set the variable yourself with the value from the portal.
+It is validated before any I/O: ASCII letters, digits, `_`, `-`, `.`, at most 256 bytes. Anything else, an empty id included, is `invalid_game_id`. So is an id that differs from `ARCANE_GAME_ID`, which Arcane Powered sets when it launches the game.
 
 It is **not a secret**. The id identifies a title; it proves nothing on its own. What proves ownership is the signed ticket below — an ES256 JWT bound to an account and a device — which nobody can mint from the id.
 
 ## Default init policy
 
-`ArcaneClient::init()`:
+`ArcaneClient::init(game_id)`:
 
-1. Reads the game id from `ARCANE_GAME_ID` and validates it
+1. Validates the game id and compares it with `ARCANE_GAME_ID` when set. A valid [DRM-free proof](#titles-sold-without-drm) changes what follows
 2. Probes the desktop health endpoint, opening `arcane-powered://sdk/ownership?game_id=…` when Arcane is not running
 3. Calls the desktop's ownership refresh, which mints a ticket for this account and this device
 4. Runs the offline check against what the desktop just wrote
-5. If the desktop reported DRM is off for this title and no ticket appeared, resolves to `DrmDisabled` rather than failing
+5. A title with DRM off resolves to `DrmDisabled` from a signed `drm: false` ticket; with no ticket, init fails with `ticket_missing`
 
-The **only** step that falls back to the cache is 3, and only when the desktop answers `offline` — it is running, it simply cannot reach the cloud. Then the flow becomes: read `flags/{game_id}.json`, and if DRM is on, run the offline check against the ticket the last launch left on disk. It is verified in full, exactly as a fresh one would be.
+The **only** step that falls back to the cache is 3, and only when the desktop answers `offline` — it is running, it simply cannot reach the cloud. Then init runs the offline check against the ticket the last launch left on disk. It is verified in full, exactly as a fresh one would be.
 
 Anything else the desktop says stops the launch. `not_owned` and `not_authenticated` are answers, not gaps, and a cached ticket must not paper over them; `arcane_unavailable` means the desktop app never spoke at all, which is not a state a game may start in.
 
@@ -34,7 +34,43 @@ Anything else the desktop says stops the launch. `not_owned` and `not_authentica
 This is deliberately not cache-first. A cached ticket that still parses would otherwise outlive what it attests: an account key rotated since it was minted leaves the ticket bound to a fingerprint the machine can no longer present, and `device_mismatch` does not ask for a refresh. The player would be locked out of a title they own, with no way back that does not involve deleting a file by hand.
 </Note>
 
-Everything learned along the way — `user_id`, ticket expiry — is kept on the client, alongside the `game_id` init read from the environment. See [Client](/concepts/client).
+Everything learned along the way — `user_id`, ticket expiry — is kept on the client, alongside the `game_id` you passed. See [Client](/concepts/client).
+
+## Titles sold without DRM
+
+There is nothing to do. The store tells players that the files of a DRM-free game are theirs and that they can play without Arcane. Arcane adds a signed proof file, `arcane-drm-free.jwt`, to the install folder. With it, the same `init` call starts for anyone, owner or not.
+
+The SDK looks in the folder of the running executable and up to 6 parents, and on Linux also in the AppImage file's folder and up to 6 parents. It checks the signature, the title and the claim that DRM is off. A file that fails is ignored, and if `init` then fails, the error context says why under `drm_free_proof`.
+
+Turning DRM off is permanent for copies already sold: their proof never expires and opens later builds too. If the proof could not be written at install, launch the game once from Arcane while online. On macOS, keep the app in its install folder.
+
+A copy sold elsewhere than Arcane has no proof, so it is checked like a DRM title.
+
+When Arcane launched the game and the desktop app answers, this is the usual start: same ticket, session, achievements, friends and lobbies. Otherwise the client is **disconnected**: app absent, nobody signed in, not owned, or any ticket error.
+
+```rust
+let client = ArcaneClient::init("9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413")?;
+if let Some(reason) = client.disconnected_reason() {
+    eprintln!("playing without Arcane: {reason}");
+}
+```
+
+| | Disconnected client |
+|---|---|
+| `disconnected_reason()` | the error a DRM title would have met |
+| `ownership()` | `DrmDisabled`. `is_owned()` in Rust and `IsOwned()` in Unreal are `false`, but Unity's `Arcane.IsOwned` is `true` |
+| `user_id()` | none |
+| `game_id()` | the id you passed |
+| `session()` | `disabled`: no background thread, nothing retries |
+| `refresh()`, every achievement, friend, lobby and save call that would reach Arcane, and `Net::open` | `arcane_unavailable`, not retryable, without touching the network |
+| `is_unlocked`, `subscribe`, event drains | no error: nothing to report |
+| `Net::send` | `lobby_closed` |
+| `launch_join_code` | nothing |
+| Malformed arguments | their own error |
+
+To tell that the client is disconnected, read `disconnected_reason()` rather than waiting for an error. The client never reconnects; the player gets Arcane back by starting the game from it. It never opens the `arcane-powered://` deep link, and a missing desktop app costs about a second at most. Once the app has answered, the ownership refresh takes as long as it does in `init`.
+
+**Saves.** `saves()` has no local fallback: the slots live in the desktop app, so a disconnected client cannot read, write, list or delete them, and `status()` fails too. Keep your own save file on disk, and treat Arcane slots as the synced copy when the client is connected.
 
 ## Offline check (what init runs when DRM is on)
 
@@ -77,10 +113,7 @@ An unrecognised desktop error code becomes `ticket_invalid` with the original st
 
 ```
 {app_data}/Arcane Powered/drm/
-├── machine_id
-├── jwks.json
 ├── session.json
-├── flags/{game_id}.json
 └── tickets/{user_id}/{game_id}.ticket
 ```
 
@@ -90,7 +123,7 @@ An unrecognised desktop error code becomes `ticket_invalid` with the original st
 
 | Claim | Role |
 |-------|------|
-| `gid` | Must match the game id in `ARCANE_GAME_ID` |
+| `gid` | Must match the game id passed to `init` |
 | `own` | Must be `true` |
 | `dev` | Must match local `device_hash` |
 | `iat` / `nbf` / `exp` | Time bounds (±5 min skew) |
@@ -100,9 +133,9 @@ An unrecognised desktop error code becomes `ticket_invalid` with the original st
 
 `machine_id` is a UUID written once under the DRM root (mode `0600` on Unix). `device_hash` is the first 16 bytes of SHA-256(`machine_id`), hex-encoded, and is readable from the client as `device_hash()`. Tickets are bound to that hash so they cannot be copied to another machine.
 
-## JWKS
+## Signing keys
 
-Verification keys come from `jwks.json`. The JWT `kid` selects the key when present. If JWKS is missing or the `kid` is unknown, the SDK returns `ticket_invalid` naming the resolved path — refresh via the desktop app.
+Tickets and DRM-free proofs are checked against keys compiled into the SDK. The SDK reads no key from the player's disk. An unknown `kid` is `ticket_invalid`: the game needs an update.
 
 ## What ownership does not prove
 
