@@ -1,29 +1,5 @@
-//! Game session tracking: playtime, and FPS sampled in short windows.
-//!
-//! [`crate::ArcaneClient::init`] opens a session for the whole run of the game.
-//! One background thread named `arcane-session` owns it: it wakes about once a
-//! minute, sends a heartbeat carrying the cumulative playtime, and goes back to
-//! sleep on a condition variable. Nothing else in the SDK polls or spins.
-//!
-//! FPS is sampled, never counted continuously. While the player has performance
-//! sharing enabled in the Arcane desktop app, the thread opens a 30-second
-//! window at T+60 s and then every 5 minutes. During a window
-//! [`crate::ArcaneClient::frame`] is a relaxed atomic increment; outside one it
-//! is a single relaxed load. A window with no frames produces no sample.
-//!
-//! A session that never reaches the desktop app stays `Pending` and keeps
-//! retrying. It surfaces no error of its own: the last one is kept in the
-//! session state, where `{client:?}` shows it.
-//!
-//! The same thread carries lobby event polling, but only once the game has
-//! called [`crate::ArcaneClient::p2p`]: it then asks the desktop app for events
-//! every 5 seconds. Heartbeats keep their own 60-second schedule either way.
-//! See [`LobbyPollingState`]. Friend presence rides on it too, every 5 seconds
-//! once the game called [`crate::Friends::subscribe`].
-//!
-//! Playtime is measured with [`Instant`], so it is immune to wall-clock changes.
-//! If the desktop app is never reachable, the session's playtime is lost — the
-//! SDK keeps no buffer on disk.
+//! Playtime and FPS tracking, run by one `arcane-session` thread.
+//! Playtime is lost if the desktop app is never reached: nothing is buffered on disk.
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -65,23 +41,18 @@ fn tick_period() -> Duration {
     TICK
 }
 
-/// Whether the SDK is tracking this play session.
+/// Whether this play session is tracked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackingState {
-    /// The Arcane desktop app acknowledged the session. Playtime and FPS samples
-    /// are being reported.
+    /// The desktop app acknowledged the session.
     Active,
-    /// A local session is open and playtime is accumulating, but the desktop app
-    /// has not acknowledged it yet. The SDK retries every 60 seconds.
+    /// Not acknowledged yet; retried every 60 s.
     Pending,
-    /// Nothing is tracked: `ARCANE_OFFLINE_ONLY` is set, or DRM is disabled for
-    /// the title and no Arcane account is known, so there is nobody to attribute
-    /// playtime to.
+    /// Offline-only, or no account to attribute playtime to.
     Disabled,
 }
 
 impl TrackingState {
-    /// Stable wire string: `"active"`, `"pending"`, `"disabled"`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Active => "active",
@@ -97,30 +68,19 @@ impl fmt::Display for TrackingState {
     }
 }
 
-/// What the session looks like right now — for logs, overlays and QA screens.
-///
-/// Read it with [`crate::ArcaneClient::session`]. It is a copy: nothing here
-/// keeps the session alive or blocks the background thread.
+/// A copy of the session state, from [`crate::ArcaneClient::session`].
 #[derive(Debug, Clone)]
 pub struct SessionSnapshot {
-    /// Session id issued by the Arcane desktop app, once it acknowledged the
-    /// session.
+    /// `None` until the desktop app acknowledges the session.
     pub session_id: Option<String>,
-    /// Whether the session is tracked, waiting for the desktop app, or off.
     pub tracking: TrackingState,
-    /// Playtime since `init`, in seconds, measured with a monotonic clock.
+    /// Since `init`, monotonic.
     pub played_seconds: u64,
-    /// Whether the player has performance sharing enabled in Arcane desktop.
-    /// FPS windows only open while this is `true`.
+    /// The player shares performance data; FPS is sampled only then.
     pub fps_sampling: bool,
-    /// How many FPS samples this session has produced.
     pub samples_taken: u32,
-    /// Average frame rate of the most recent sample.
     pub last_fps_avg: Option<f32>,
-    /// Whether the session thread is polling Arcane for lobby events, and why
-    /// not when it is not.
     pub lobby_events: LobbyPollingState,
-    /// The same, for friend presence: armed by [`crate::Friends::subscribe`].
     pub friend_events: PresencePollingState,
 }
 
@@ -245,8 +205,7 @@ impl SessionInner {
         let polling = self.p2p.polling();
         let friend_polling = self.friends.polling();
         let state = self.lock();
-        // No session thread runs while tracking is off, so nothing polls
-        // whatever the game armed.
+        // Without tracking there is no thread, whatever the game armed.
         let lobby_events = match state.tracking {
             TrackingState::Disabled => LobbyPollingState::Off,
             _ => polling,
@@ -487,10 +446,7 @@ impl SessionInner {
         self.lock().stop
     }
 
-    /// Sleep until the deadline computed from the state, a wake-up or a stop.
-    ///
-    /// One guard covers the deadline and the wait: a feed armed in between
-    /// would otherwise notify nobody and wait for the next tick.
+    // One guard for deadline and wait, or a feed armed in between notifies nobody.
     fn wait(&self, timeout: impl FnOnce(&State) -> Duration) -> bool {
         let state = self.lock();
         if state.stop {
@@ -819,7 +775,6 @@ mod tests {
         inner.lock().tracking = TrackingState::Pending;
         assert_eq!(inner.snapshot().friend_events, PresencePollingState::Off);
 
-        // Listing friends is not subscribing: only `subscribe` arms it.
         crate::friends::Friends::new("7c9e6f21-4b58-4a3d-8e10-5d2f9b0c1a34", None, &friends);
         assert_eq!(inner.snapshot().friend_events, PresencePollingState::Off);
 

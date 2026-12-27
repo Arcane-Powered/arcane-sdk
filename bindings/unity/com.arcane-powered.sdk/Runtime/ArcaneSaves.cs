@@ -7,20 +7,18 @@ using ArcanePowered.Native;
 
 namespace ArcanePowered
 {
-    /// <summary>Metadata for a single cloud-synced save slot.</summary>
     public sealed class ArcaneSaveSlot
     {
         private ArcaneSaveSlot()
         {
         }
 
-        /// <summary>Strict kebab-case slot identifier (e.g. <c>slot-1</c>, <c>autosave</c>).</summary>
+        /// <summary>Kebab-case, e.g. <c>slot-1</c>.</summary>
         public string Slot { get; private set; }
 
-        /// <summary>Stored payload size in bytes.</summary>
         public long SizeBytes { get; private set; }
 
-        /// <summary>ISO-8601 UTC timestamp of the last update, if available.</summary>
+        /// <summary>ISO-8601 UTC, or null.</summary>
         public string UpdatedAt { get; private set; }
 
         internal static ArcaneSaveSlot FromJson(ArcaneJson node)
@@ -34,7 +32,7 @@ namespace ArcanePowered
         }
     }
 
-    /// <summary>High-level cloud sync status for this game's saves.</summary>
+    /// <summary>Cloud sync status of this game's saves.</summary>
     public enum ArcaneSaveSyncState
     {
         Synced = 0,
@@ -44,7 +42,6 @@ namespace ArcanePowered
         Quota,
     }
 
-    /// <summary>Result of <see cref="ArcaneSaves.Status"/>.</summary>
     public sealed class ArcaneSaveStatus
     {
         private ArcaneSaveStatus()
@@ -76,16 +73,7 @@ namespace ArcanePowered
         }
     }
 
-    /// <summary>
-    /// Cloud-synced save slots for this title. Reached through
-    /// <see cref="Arcane.Saves"/>.
-    /// </summary>
-    /// <remarks>
-    /// Limits: strict kebab-case slot names (64 chars max), up to 32 MiB per slot,
-    /// and 8 slots per game. All calls make synchronous loopback requests to the
-    /// Arcane desktop app — use the <c>Async</c> variants or call them off the
-    /// render thread.
-    /// </remarks>
+    /// <summary>Limits: kebab-case slot names up to 64 chars, 32 MiB per slot, 8 slots. Every call blocks: use Async off the render thread.</summary>
     public sealed class ArcaneSaves
     {
         public const int MaxSlotLength = 64;
@@ -134,11 +122,7 @@ namespace ArcanePowered
             return Task.Run(() => List());
         }
 
-        /// <summary>
-        /// Read raw bytes from a save slot. Sets <paramref name="data"/> to
-        /// <see langword="null"/> and returns <see langword="true"/> when the slot
-        /// does not exist yet.
-        /// </summary>
+        /// <summary>Returns true with <paramref name="data"/> null when the slot does not exist.</summary>
         public bool TryRead(string slot, out byte[] data, out ArcaneError error)
         {
             data = null;

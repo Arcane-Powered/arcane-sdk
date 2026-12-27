@@ -1,14 +1,4 @@
-//! The DRM device fingerprint this machine presents for an account.
-//!
-//! The hash is **not** a property of the hardware: it is
-//! `sha256(account_key.public_key_fpr)` truncated to 16 bytes, exactly what the
-//! Arcane desktop app sends the backend when it mints a ticket, so the `dev`
-//! claim and the local value are the same thing by construction.
-//!
-//! The desktop derives it from a key sealed in the OS keyring, which a game
-//! process has no business reading. So it publishes the **pre-images** — public
-//! values, no secret — in `device/{user_id}.json`, and the SDK rehashes them
-//! itself rather than trusting a hash handed to it. See `DESKTOP_CONTRACT.md` §12.
+//! Device fingerprint, rehashed from public pre-images in `device/{user_id}.json` (DESKTOP_CONTRACT.md §12).
 
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,10 +9,9 @@ use sha2::{Digest, Sha256};
 use crate::error::SdkError;
 use crate::paths::device_file_path;
 
-/// A 32-byte SPKI fingerprint, hex. Hashed over the decoded bytes.
+/// 32 bytes as hex, hashed as bytes.
 const KIND_ACCOUNT_KEY_FPR: &str = "account_key_fpr";
-/// The legacy keyring device id, for accounts with no account key. Hashed over
-/// the string as written.
+/// Legacy keyring id, hashed as the string.
 const KIND_DEVICE_ID: &str = "device_id";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,12 +26,7 @@ struct DeviceFile {
     fingerprints: Vec<Fingerprint>,
 }
 
-/// Every device hash this machine can present for `user_id`, most current first.
-///
-/// More than one is normal: an account that rotated its key keeps the older
-/// fingerprint listed so a ticket minted before the rotation still verifies
-/// offline. The list only says what this machine *can* present — the ticket's
-/// signed `dev` claim is what decides.
+/// Several are normal after a key rotation; the ticket's signed `dev` claim decides.
 pub(crate) fn device_hashes(user_id: &str) -> Result<Vec<String>, SdkError> {
     let path = device_file_path(user_id)?;
     let raw = fs::read_to_string(&path).map_err(|e| {
@@ -67,8 +51,7 @@ pub(crate) fn device_hashes(user_id: &str) -> Result<Vec<String>, SdkError> {
 
     let mut hashes = Vec::new();
     for fingerprint in &file.fingerprints {
-        // An unknown `kind` is a newer desktop describing a fingerprint this SDK
-        // cannot rehash. Skipping it is right: guessing would invent a hash.
+        // Unknown kinds are skipped, never guessed.
         if let Some(hash) = hash_fingerprint(fingerprint) {
             if !hashes.contains(&hash) {
                 hashes.push(hash);
@@ -88,8 +71,7 @@ pub(crate) fn device_hashes(user_id: &str) -> Result<Vec<String>, SdkError> {
     Ok(hashes)
 }
 
-/// Mirrors the desktop's own derivation. Any drift here is a device mismatch on
-/// every machine, so the two must be read together.
+/// Must mirror the desktop's derivation exactly.
 fn hash_fingerprint(fingerprint: &Fingerprint) -> Option<String> {
     let value = fingerprint.value.trim();
     let digest = match fingerprint.kind.as_str() {
@@ -198,7 +180,6 @@ fn read_os_machine_id() -> Option<String> {
     None
 }
 
-/// Shorten a device hash for error context — enough to compare, not the whole value.
 pub(crate) fn short_hash(hash: &str) -> String {
     let head: String = hash.chars().take(12).collect();
     if hash.chars().count() > 12 {
@@ -208,7 +189,6 @@ pub(crate) fn short_hash(hash: &str) -> String {
     }
 }
 
-/// Render a candidate list for error context, so a mismatch names both sides.
 pub(crate) fn short_hashes(hashes: &[String]) -> String {
     hashes
         .iter()

@@ -10,42 +10,36 @@ namespace ArcanePowered
     /// <summary>What the local cache knows about one achievement.</summary>
     public enum ArcaneUnlockState
     {
-        /// <summary>The list has never been loaded, or it did not carry this key.</summary>
+        /// <summary>List not loaded, or key not in it.</summary>
         Unknown = 0,
 
-        /// <summary>Locked as of the last loaded list.</summary>
         Locked,
 
-        /// <summary>Unlocked.</summary>
         Unlocked,
     }
 
-    /// <summary>One achievement of this title, as the Arcane portal defines it.</summary>
     public sealed class ArcaneAchievement
     {
         private ArcaneAchievement()
         {
         }
 
-        /// <summary>The key you pass to <see cref="ArcaneAchievements.Unlock"/>.</summary>
         public string Key { get; private set; }
 
-        /// <summary>Display name.</summary>
         public string Title { get; private set; }
 
-        /// <summary>Display description. Empty for a hidden achievement the player has not unlocked.</summary>
+        /// <summary>Sent even while hidden and locked: mask it yourself.</summary>
         public string Description { get; private set; }
 
-        /// <summary>Icon URL, or <see langword="null"/> when the portal has none.</summary>
+        /// <summary>Null when the portal has none.</summary>
         public string IconUrl { get; private set; }
 
-        /// <summary>Whether the portal hides this one until it is unlocked.</summary>
+        /// <summary>Hidden until unlocked.</summary>
         public bool Hidden { get; private set; }
 
-        /// <summary>When it was unlocked, or <see langword="null"/> while it is locked.</summary>
+        /// <summary>Null while locked.</summary>
         public DateTimeOffset? UnlockedAt { get; private set; }
 
-        /// <summary>Whether this player has it.</summary>
         public bool IsUnlocked
         {
             get { return UnlockedAt.HasValue; }
@@ -69,31 +63,14 @@ namespace ArcanePowered
         }
     }
 
-    /// <summary>
-    /// Achievements for the signed-in player. Reached through
-    /// <see cref="Arcane.Achievements"/>.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="Unlock"/> and <see cref="List"/> each make one synchronous
-    /// loopback call to the Arcane desktop app — call them on a loading screen,
-    /// an achievements screen or a background task, never from
-    /// <c>Update</c>. <see cref="IsUnlocked"/> reads memory and is free.
-    /// </remarks>
+    /// <summary><see cref="Unlock"/> and <see cref="List"/> block: not from Update. <see cref="IsUnlocked"/> is memory only.</summary>
     public sealed class ArcaneAchievements
     {
         internal ArcaneAchievements()
         {
         }
 
-        /// <summary>
-        /// Unlock an achievement, answering <see langword="false"/> instead of
-        /// throwing.
-        /// </summary>
-        /// <remarks>
-        /// Idempotent: call it every time the condition holds. An
-        /// already-unlocked achievement, and one queued because the desktop app
-        /// is offline, both succeed.
-        /// </remarks>
+        /// <summary>Idempotent; succeeds when already unlocked or queued while offline.</summary>
         public bool TryUnlock(string key, out ArcaneError error)
         {
             if (string.IsNullOrEmpty(key))
@@ -110,7 +87,6 @@ namespace ArcanePowered
                 out error);
         }
 
-        /// <summary>Unlock an achievement, throwing <see cref="ArcaneException"/> on failure.</summary>
         public void Unlock(string key)
         {
             ArcaneError error;
@@ -120,17 +96,7 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>
-        /// Unlock an achievement on a background thread.
-        /// </summary>
-        /// <remarks>
-        /// The returned task completes off Unity's main thread. Await it from a
-        /// method that does not touch the scene, or hand the result back through
-        /// <see cref="Arcane.RunOnMainThread"/>. A failure answers
-        /// <see langword="false"/> and leaves the reason in
-        /// <see cref="Arcane.LastError"/> — use <see cref="TryUnlock"/> to be handed
-        /// the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="Unlock"/>; false on failure.</summary>
         public Task<bool> UnlockAsync(string key)
         {
             return Task.Run(() =>
@@ -140,15 +106,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// Every achievement of this title, answering <see langword="false"/>
-        /// instead of throwing.
-        /// </summary>
-        /// <remarks>
-        /// One synchronous loopback call. It also fills the cache
-        /// <see cref="IsUnlocked"/> reads, so call it once on a loading screen
-        /// if you want that check to answer.
-        /// </remarks>
+        /// <summary>Also fills the cache <see cref="IsUnlocked"/> reads. Blocks.</summary>
         public bool TryList(out ArcaneAchievement[] achievements, out ArcaneError error)
         {
             achievements = Array.Empty<ArcaneAchievement>();
@@ -173,7 +131,6 @@ namespace ArcanePowered
             return true;
         }
 
-        /// <summary>Every achievement of this title, throwing on failure.</summary>
         public ArcaneAchievement[] List()
         {
             ArcaneAchievement[] achievements;
@@ -186,15 +143,7 @@ namespace ArcanePowered
             return achievements;
         }
 
-        /// <summary>
-        /// Every achievement of this title, fetched on a background thread.
-        /// </summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers an empty list and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="List"/>; empty on failure.</summary>
         public Task<ArcaneAchievement[]> ListAsync()
         {
             return Task.Run(() =>
@@ -205,14 +154,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// What the cache says about one key — memory only, no call.
-        /// </summary>
-        /// <remarks>
-        /// The cache is filled by <see cref="List"/> and updated by
-        /// <see cref="Unlock"/>, so before the first list this answers
-        /// <see cref="ArcaneUnlockState.Unknown"/>.
-        /// </remarks>
+        /// <summary>Memory only; Unknown until <see cref="List"/> has succeeded.</summary>
         public ArcaneUnlockState GetUnlockState(string key)
         {
             if (string.IsNullOrEmpty(key) || !ArcaneNative.IsAvailable)
@@ -228,11 +170,7 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>
-        /// Whether the cache has this achievement unlocked. An unknown key
-        /// reads as <see langword="false"/> — use
-        /// <see cref="GetUnlockState"/> when the difference matters.
-        /// </summary>
+        /// <summary>False for an unknown key too.</summary>
         public bool IsUnlocked(string key)
         {
             return GetUnlockState(key) == ArcaneUnlockState.Unlocked;

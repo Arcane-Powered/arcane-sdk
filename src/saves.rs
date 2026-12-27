@@ -1,14 +1,5 @@
-//! Cloud-synced save slots via the Arcane Powered desktop app.
-//!
-//! Games never talk to the cloud or object storage directly. Every call goes to
-//! the local Arcane desktop loopback server, which stores slots atomically in a
-//! per-user, per-game folder (`<data_dir>/Arcane Powered/game-saves/<user>/<game>/`)
-//! and synchronises them in the background.
-//!
-//! Limits for installed games:
-//! - Slot names: strict kebab-case (`a-z`, `0-9`, single `-`), 64 chars max.
-//! - Payload size: 32 MiB max per slot.
-//! - Slot count: 8 slots max per game.
+//! Cloud-synced save slots, stored and synced by the Arcane desktop app.
+//! Calls block on the loopback: keep them off the render loop.
 
 use std::time::Duration;
 
@@ -21,42 +12,34 @@ use crate::desktop::{
 };
 use crate::error::SdkError;
 
-/// Maximum length of a save slot name, in bytes.
 pub const MAX_SAVE_SLOT_LEN: usize = 64;
 
-/// Maximum payload size of a single save slot (32 MiB).
 pub const MAX_SAVE_SLOT_BYTES: usize = 32 * 1024 * 1024;
 
-/// Maximum number of save slots per game.
 pub const MAX_SAVE_SLOTS: usize = 8;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Metadata for a single save slot stored by Arcane Powered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveSlot {
-    /// Strict kebab-case slot identifier (e.g. `"slot-1"`, `"autosave"`).
     pub slot: String,
-    /// Size of the stored payload, in bytes.
     pub size_bytes: u64,
-    /// ISO-8601 UTC timestamp of the last modification, if available.
+    /// ISO-8601 UTC.
     pub updated_at: Option<String>,
 }
 
-/// High-level cloud sync state for this game's saves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SaveSyncState {
-    /// Local slots are in sync with the cloud (or no backup has been needed yet).
+    /// In sync, or nothing to back up yet.
     Synced,
-    /// A cloud upload or download is currently running.
     Syncing,
-    /// Local and cloud saves diverged and need player resolution in the launcher.
+    /// The player resolves it in the launcher.
     Conflict,
-    /// Cloud saves are offline or disabled; local slots still work.
+    /// Cloud unreachable or disabled; local slots still work.
     Offline,
-    /// Cloud save storage quota or device limit was exceeded.
+    /// Storage quota or device limit exceeded.
     Quota,
 }
 
@@ -72,7 +55,6 @@ impl SaveSyncState {
     }
 }
 
-/// Result of [`Saves::status`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveStatus {
     pub status: SaveSyncState,
@@ -80,7 +62,6 @@ pub struct SaveStatus {
     pub message: Option<String>,
 }
 
-/// Result of [`Saves::flush`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveFlush {
     pub queued: bool,
@@ -88,7 +69,7 @@ pub struct SaveFlush {
     pub cloud_enabled: bool,
 }
 
-/// Validate a save slot identifier (strict kebab-case, 1..=64 ASCII chars).
+/// Kebab-case, 1 to 64 bytes; `status` and `flush` are reserved.
 pub fn validate_slot(slot: &str) -> Result<(), SdkError> {
     if slot.is_empty()
         || slot.len() > MAX_SAVE_SLOT_LEN
@@ -118,10 +99,10 @@ pub fn validate_slot(slot: &str) -> Result<(), SdkError> {
     Ok(())
 }
 
-/// Handle returned by [`crate::ArcaneClient::saves`].
 #[derive(Debug, Clone, Copy)]
 pub struct Saves<'a> {
     game_id: &'a str,
+    disconnected: Option<&'a SdkError>,
 }
 
 #[derive(Deserialize)]
@@ -136,11 +117,26 @@ struct DeleteSaveWire {
 
 impl<'a> Saves<'a> {
     pub(crate) fn new(game_id: &'a str) -> Self {
-        Self { game_id }
+        Self {
+            game_id,
+            disconnected: None,
+        }
     }
 
-    /// List all existing save slots for this game.
+    pub(crate) fn disconnected_by(mut self, reason: Option<&'a SdkError>) -> Self {
+        self.disconnected = reason;
+        self
+    }
+
+    fn guard_disconnected(&self) -> Result<(), SdkError> {
+        match self.disconnected {
+            Some(reason) => Err(SdkError::disconnected(reason)),
+            None => Ok(()),
+        }
+    }
+
     pub fn list(&self) -> Result<Vec<SaveSlot>, SdkError> {
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }
@@ -149,10 +145,10 @@ impl<'a> Saves<'a> {
         Ok(wire.slots)
     }
 
-    /// Read the raw bytes of a save slot. Returns `Ok(None)` if the slot does
-    /// not exist yet.
+    /// `Ok(None)` when the slot does not exist.
     pub fn read(&self, slot: &str) -> Result<Option<Vec<u8>>, SdkError> {
         validate_slot(slot)?;
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }
@@ -167,7 +163,7 @@ impl<'a> Saves<'a> {
         }
     }
 
-    /// Atomically write bytes to a save slot (at most 32 MiB, 8 slots max).
+    /// Atomic. At most 32 MiB per slot and 8 slots per game.
     pub fn write(&self, slot: &str, data: &[u8]) -> Result<SaveSlot, SdkError> {
         validate_slot(slot)?;
         if data.len() > MAX_SAVE_SLOT_BYTES {
@@ -178,6 +174,7 @@ impl<'a> Saves<'a> {
             .with_context("size_bytes", data.len())
             .with_context("max_bytes", MAX_SAVE_SLOT_BYTES));
         }
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }
@@ -185,10 +182,10 @@ impl<'a> Saves<'a> {
         put_bytes_json(&path, data, TRANSFER_TIMEOUT).map_err(saves_call_error)
     }
 
-    /// Delete a save slot. Returns `Ok(true)` if a slot was removed, or
-    /// `Ok(false)` if it did not exist.
+    /// `Ok(false)` when the slot did not exist.
     pub fn delete(&self, slot: &str) -> Result<bool, SdkError> {
         validate_slot(slot)?;
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }
@@ -197,8 +194,9 @@ impl<'a> Saves<'a> {
         Ok(wire.deleted)
     }
 
-    /// Query the current cloud-save sync status for this game.
+    /// Under `ARCANE_OFFLINE_ONLY`, answers `Offline` instead of failing.
     pub fn status(&self) -> Result<SaveStatus, SdkError> {
+        self.guard_disconnected()?;
         if offline_only() {
             return Ok(SaveStatus {
                 status: SaveSyncState::Offline,
@@ -210,9 +208,9 @@ impl<'a> Saves<'a> {
         get_json(&path, CALL_TIMEOUT).map_err(saves_call_error)
     }
 
-    /// Ask the Arcane desktop app to immediately check and upload any local
-    /// save changes to the cloud.
+    /// Asks the desktop app to check and upload local changes now.
     pub fn flush(&self) -> Result<SaveFlush, SdkError> {
+        self.guard_disconnected()?;
         if offline_only() {
             return Err(offline_only_error());
         }

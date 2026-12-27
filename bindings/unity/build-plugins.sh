@@ -11,12 +11,14 @@
 # Every build is cross-compiled from this machine, so a Windows plugin needs the
 # Windows target installed (`rustup target add …`) and a linker for it. The
 # Editor loads the plugin for the platform it runs on, so build that one first.
+# --dev-overrides is for a dev or staging Arcane: never ship that build.
 
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 project=""
 targets=()
+features=()
 
 usage() {
   awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"
@@ -25,6 +27,10 @@ usage() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --dev-overrides)
+      features=(--features dev-overrides)
+      shift
+      ;;
     --target)
       [[ $# -ge 2 ]] || { echo "error: --target needs a value" >&2; exit 2; }
       targets+=("$2")
@@ -52,14 +58,12 @@ if [[ ! -d "$project/Assets" ]]; then
   exit 2
 fi
 
-# No target given: build for whatever this machine is.
 if [[ ${#targets[@]} -eq 0 ]]; then
   targets=("$(rustc -vV | awk '/^host:/ { print $2 }')")
 fi
 
 plugins="$project/Assets/Plugins/Arcane"
 
-# Where a target's artefact lands, and where Unity wants it.
 artifact_for() {
   case "$1" in
     *windows*) echo "arcane_sdk.dll" ;;
@@ -80,15 +84,13 @@ folder_for() {
 built=()
 for target in "${targets[@]}"; do
   echo "==> cargo build --release --target $target"
-  (cd "$repo_root" && cargo build --release --target "$target")
+  (cd "$repo_root" && cargo build --release --target "$target" ${features[@]+"${features[@]}"})
 
   source_path="$repo_root/target/$target/release/$(artifact_for "$target")"
   [[ -f "$source_path" ]] || { echo "error: $source_path was not produced" >&2; exit 1; }
   built+=("$target|$source_path")
 done
 
-# Two Apple slices asked for together become one universal binary, which is what
-# a single macOS build has to ship to run on both Intel and Apple Silicon.
 apple_slices=()
 for entry in "${built[@]}"; do
   [[ "${entry%%|*}" == *apple* ]] && apple_slices+=("${entry#*|}")
@@ -105,7 +107,6 @@ for entry in "${built[@]}"; do
   target="${entry%%|*}"
   source_path="${entry#*|}"
 
-  # Already merged above.
   if [[ "$target" == *apple* && ${#apple_slices[@]} -gt 1 ]]; then
     continue
   fi

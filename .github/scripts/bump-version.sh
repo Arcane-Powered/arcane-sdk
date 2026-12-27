@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Bump SemVer in Cargo.toml / Cargo.lock from a Conventional Commit title.
 # Usage: bump-version.sh "<pr title>"
 # Prints: BUMP=<none|patch|minor|major> VERSION=<x.y.z>
 set -euo pipefail

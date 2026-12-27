@@ -28,7 +28,7 @@ ARCANE_SDK_TOKEN={token}
 ```
 
 - `{game_id}` is the same value the desktop puts in the `{game_id}` path segment
-  of every route below, and the same one it keys `flags/{game_id}.json` with.
+  of every route below.
 - `{user_id}` is the cloud account id — the same value that names
   `tickets/{user_id}/` and that `session.json` records. It is **not** the auth
   `sub`.
@@ -39,18 +39,16 @@ ARCANE_SDK_TOKEN={token}
   variable is set; a game started outside Arcane has none and gets those refusals.
 - All three are set on the "Join" launch path too; nothing else about that path changes.
 
-`ArcaneClient::init` takes no argument: the game passes nothing, and the SDK
-reads these two variables. A developer running a build by hand sets them
-themselves, which is the whole local-development story.
+`ArcaneClient::init` takes the game id written in the game's code. A developer
+running a build by hand needs no `ARCANE_GAME_ID`.
 
 ### How the SDK behaves for each state
 
 | State | SDK behaviour |
 |---|---|
-| `ARCANE_GAME_ID` set | That is the title checked, and what `game_id()` reports for the session. |
-| `ARCANE_GAME_ID` unset or empty | `missing_game_id` — a hard failure, raised before any filesystem or network work. |
-| `ARCANE_GAME_ID` malformed | `invalid_game_id`, same charset rule as §4. |
-| `ARCANE_USER_ID` set | Reads exactly `tickets/{user_id}/{game_id}.ticket`, **no fallback**, and populates `user_id()` on the DRM-disabled path. |
+| `ARCANE_GAME_ID` equal to the id in code, unset or empty | The id in code is checked, and is what `game_id()` reports. |
+| `ARCANE_GAME_ID` different from the id in code | `invalid_game_id`, naming both. Raised before any filesystem or network work. |
+| `ARCANE_USER_ID` set | Reads exactly `tickets/{user_id}/{game_id}.ticket`, **no fallback**. `user_id()` comes from the verified ticket. |
 | `ARCANE_USER_ID` unset or malformed | Ignored. The SDK falls back to `session.json`, then to scanning `tickets/*/` (§1). |
 
 `ARCANE_USER_ID` selects a **file**, never a right: the ticket it points at is
@@ -109,9 +107,7 @@ Consulted only when `ARCANE_USER_ID` (§0) named no account.
 { "ok": true, "authenticated": true, "user_id": "3f2a…" }
 ```
 
-`user_id` is *optional*. When present the SDK uses it to populate
-`ArcaneClient::user_id()` on paths where no ticket file was read (for example
-when DRM is disabled for the title).
+`user_id` is *optional*. The SDK does not read it.
 
 Existing fields are unchanged and still required:
 
@@ -172,8 +168,8 @@ Two things follow for the desktop app:
 |---|---|---|
 | `ok` | yes | Refresh completed. |
 | `drm_enabled` | yes | Whether this title enforces DRM. |
-| `user_id` | *new*, optional | Signed-in account. Takes precedence over the `/v1/health` value. |
-| `game_id` | optional | Echo of the `{game_id}` path segment. The SDK ignores it: `ArcaneClient::game_id()` is the value in `ARCANE_GAME_ID`. |
+| `user_id` | *new*, optional | Signed-in account. The SDK ignores it. |
+| `game_id` | optional | Echo of the `{game_id}` path segment. The SDK ignores it: `ArcaneClient::game_id()` is the id passed to `init`. |
 
 Two behaviours worth knowing:
 
@@ -229,6 +225,10 @@ arcane-powered://sdk/ownership?game_id={game_id}
 Opened when the loopback is not reachable. The SDK then polls `/v1/health` every
 400 ms for up to 25 s before giving up with `arcane_unavailable`.
 
+With a valid DRM-free proof (§5.1) the SDK never opens it: it probes
+`/v1/health` once, allows it 1 s, and starts disconnected when nothing answers.
+When the app does answer, the calls are those of a DRM title.
+
 The game id is interpolated raw, but the SDK validates it against
 `[A-Za-z0-9_.-]{1,256}` before any URL is built, so it cannot carry a query
 separator, a path traversal, or whitespace.
@@ -239,10 +239,10 @@ separator, a path traversal, or whitespace.
 
 ```
 {app_data}/Arcane Powered/drm/
-├── jwks.json                               written by the desktop
+├── jwks.json                               read by `dev-overrides` builds only
 ├── session.json                            written by the desktop  ← new
 ├── device/{user_id}.json                   written by the desktop  ← new, see §12
-├── flags/{game_id}.json                    { "drm_enabled": bool }
+├── flags/{game_id}.json                    { "drm_enabled": bool }  not read by the SDK
 └── tickets/{user_id}/{game_id}.ticket
 ```
 
@@ -267,15 +267,15 @@ Ticket file:
 
 The SDK reads `user_id` from this file to populate the client, so it should be
 filled even when `drm_enabled` is `false`. `game_id` stays in the layout for the
-desktop's own use; the SDK does not read it, since `ARCANE_GAME_ID` already says
-which title this is.
+desktop's own use; the SDK does not read it, since the game passes its id to
+`init`.
 
 `device_hash` is **not enforced**. It is unsigned, so it proves nothing the `dev`
 claim does not, and it may legitimately hold a fingerprint the account is not
 presenting right now. Keep writing it — it is useful in a bug report — but the
 signed claim is what decides.
 
-JWT claims enforced by the SDK: `gid` must equal the game id in `ARCANE_GAME_ID`,
+JWT claims enforced by the SDK: `gid` must equal the game id passed to `init`,
 `own` must be `true`, `dev` must name one of the fingerprints of §12, `iss` =
 `arcane-drm`, `aud` = `arcane-game-sdk`, ES256, ±300 s skew on `iat`/`nbf`/`exp`.
 
@@ -286,6 +286,31 @@ player's disk — and older backends minted a bare string. The check passes when
 any claimed fingerprint matches any of §12's, compared case-insensitively; an
 empty array matches nothing. `device_hash()` then reports the fingerprint that
 actually matched, not the first one either side listed.
+
+### 5.1 DRM-free proof
+
+For a title sold without DRM, the server answers `drm_free_proof` on the ticket
+routes and the desktop writes it to `arcane-drm-free.jwt` at the root of the
+install folder: plain text, one JWT.
+
+- Header: `alg` `ES256`, `kid`, `typ` `JWT`.
+- Claims: `iss` `arcane-drm`, `aud` `arcane-drm-free`, `gid` the game id,
+  `drm` `false`, `iat`. No `exp`, no `sub`.
+- The SDK looks in the folder of the running executable, then up to 6 parents.
+  For an AppImage it then looks in the AppImage file's folder, then up to 6
+  parents.
+  The first valid file wins. A file over 16 KiB is ignored.
+- An invalid file is ignored. If `init` then fails, the error context carries
+  `drm_free_proof` with the reason.
+- The key that signs it must be one the SDK was built with (§5.2).
+
+### 5.2 Signing keys
+
+Tickets and proofs are checked against keys compiled into the SDK: the
+production key, or `ARCANE_PINNED_DRM_JWKS_JSON` at build time for another
+environment. A normal build never reads `jwks.json`. A build with the
+`dev-overrides` feature does. An unknown `kid` is `ticket_invalid`: rotating the
+production key needs a game update first.
 
 ---
 
@@ -322,18 +347,19 @@ variable is set and a JSON content type on every POST; a refused token reads as
 
 | Variable | Effect |
 |---|---|
-| `ARCANE_GAME_ID` | The title to check (§0). *Set by the desktop; a developer may set it by hand.* |
+| `ARCANE_GAME_ID` | Must match the id passed to `init` when set (§0). *Set by the desktop.* |
 | `ARCANE_USER_ID` | The account whose ticket to read (§0). *Set by the desktop; a developer may set it by hand.* |
 | `ARCANE_SDK_TOKEN` | The per-launch secret sent as `Authorization: Bearer` on every loopback call (§6). *Set by the desktop; a game started by hand has none and cannot reach the game routes.* |
 | `ARCANE_DRM_ROOT` | Replaces `{app_data}/Arcane Powered/drm`. |
 | `ARCANE_SDK_PORT` | Replaces the loopback port `39284`. |
-| `ARCANE_OFFLINE_ONLY` | `1`/`true`: never contact or launch the desktop app. Can only make a check fail earlier, never let one pass. Also disables the session thread entirely. |
+| `ARCANE_DRM_FREE_PROOF` | Path of the only DRM-free proof file to read. |
+| `ARCANE_OFFLINE_ONLY` | `1`/`true`: never contact or launch the desktop app, so the cached ticket decides. Dev builds only (`dev-overrides`). Also disables the session thread entirely. |
 | `ARCANE_SESSION_TICK_MS` | Replaces the 60 s session heartbeat period, so a test does not have to wait a minute. Does not change the FPS window schedule. |
 
-The last four are developer/QA overrides and must never be set by a shipped game.
+The last five are developer/QA overrides and must never be set by a shipped game.
 The first three are the launch environment, and are expected in production.
 
-The four overrides are compiled in only with the `dev-overrides` cargo feature.
+The five overrides are compiled in only with the `dev-overrides` cargo feature.
 A normal build ignores them, so setting them in production has no effect.
 
 The `mid` claim is the machine hash `hex(sha256("arcane-machine-v1:" + id)[..16])`
@@ -478,7 +504,7 @@ GET /v1/friends/events?after={cursor}
 
 - The route is **not** scoped to a title: it answers for the signed-in account, and the
   SDK derives `in_game = playing_game_id == game_id()` per friend, where `game_id()` is
-  the id in `ARCANE_GAME_ID`.
+  the id passed to `init`.
 - `stale: true` means the desktop app is offline and served its own cache. The SDK
   passes it through as `FriendList::stale`; it is a successful answer, not an error.
 - The desktop app caches the list for 15 seconds. The SDK caches nothing and calls the

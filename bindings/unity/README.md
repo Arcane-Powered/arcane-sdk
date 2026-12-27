@@ -8,13 +8,12 @@ your project loads it from.
 using ArcanePowered;
 
 // Nothing to call at boot: the runtime has already checked ownership before your
-// first scene loaded. What is left is deciding what a player who may not play sees.
+// first scene loaded. What is left is deciding what a player who may not play sees: block on any failure.
 void Start()
 {
-    ArcaneError error = ArcaneRuntime.InitializationError;
-    if (error != null && error.Code == ArcaneErrorCode.NotOwned)
+    if (!Arcane.IsInitialized)
     {
-        ShowStorePage();
+        ShowBlocked(ArcaneRuntime.InitializationError);
         return;
     }
 
@@ -62,12 +61,15 @@ bindings/unity/build-plugins.sh ~/games/my-game \
 A native library is loaded once per Editor session, so **restart the Editor**
 after the first import.
 
-**3. Set the game id for the Editor.** Arcane Powered sets `ARCANE_GAME_ID` and
-`ARCANE_USER_ID` on the game process when a player launches from their library.
-Nothing launches the Editor that way, so fill in the game id from the portal
-under **Project Settings ▸ Arcane Powered**; the package puts it in the process
-environment before it initialises. A variable already set in the environment that
-started the Editor wins, so a launch profile still decides.
+**3. Declare your game id** in code, from the Arcane portal:
+
+```csharp
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+private static void DeclareArcaneGame() => Arcane.DeclareGame("your-game-id");
+```
+
+The id lives in code and not in the settings asset, which anyone can edit. A declared game is always checked; to start the SDK yourself, do not declare one. If
+`ARCANE_GAME_ID` is set and names another title, the check fails.
 
 You also need the **Arcane desktop app running and signed in**, with an account
 that owns the title — see
@@ -77,7 +79,7 @@ that owns the title — see
 
 `ArcaneRuntime` creates itself before the first scene loads and, by default:
 
-- calls `Arcane.Init()` — the ownership check — and leaves the result in
+- calls `Arcane.Init` with the declared id, the ownership check, and leaves the result in
   `ArcaneRuntime.InitializationError`;
 - calls `Arcane.Frame()` every frame, which is what FPS sampling counts;
 - reports the resolution and quality preset, and again whenever they change;
@@ -87,8 +89,9 @@ that owns the title — see
   the native library outlives a play-mode run, so a client left behind would keep
   reporting playtime for a game nobody is playing.
 
-Each of those is a checkbox in **Project Settings ▸ Arcane Powered**. Turn one
-off and do it yourself; the static API is the same either way.
+Each automatic job except the ownership check is a checkbox in **Project
+Settings ▸ Arcane Powered**. Turn one off and do it yourself; the static API is
+the same either way. To run the ownership check yourself, do not declare a game.
 
 ## The API
 
@@ -96,7 +99,7 @@ Everything hangs off `Arcane`:
 
 | | |
 |---|---|
-| `Arcane.TryInit(out error)` / `Init()` | Check ownership and build the client |
+| `Arcane.TryInit(gameId, out error)` / `Init(gameId)` | Check ownership and build the client |
 | `Arcane.IsOwned`, `Ownership` | Ownership as of the last check |
 | `Arcane.UserId`, `GameId`, `DeviceHash` | Who and what this client is |
 | `Arcane.Session` | Playtime, FPS samples, what the background thread is doing |
@@ -125,6 +128,13 @@ Arcane.RunOnMainThread(() => PopulateFriendsMenu(friends));   // back to the sce
 
 **Bytes stay bytes.** Lobby payloads are `byte[]` — the base64 the C ABI wants
 never reaches your code.
+
+## Titles sold without DRM
+
+There is nothing to do: Arcane adds a proof file to the install folder. Without
+Arcane the game still runs, `Arcane.DisconnectedReason` says why, and online
+calls and saves fail. Keep your own local save. A copy sold outside Arcane has
+no proof file.
 
 ## Lobbies
 
@@ -155,7 +165,7 @@ the C ABI actually writes.
 | What you see | What it means |
 |---|---|
 | `ArcaneErrorCode.PluginMissing`, or "Native plugin: not loaded" in Project Settings | The binary is not in the project, or the Editor was not restarted after importing it |
-| `missing_game_id` | Nothing set `ARCANE_GAME_ID` — fill in the Editor game id in Project Settings |
+| `invalid_game_id` | The id in code is malformed, or is not the title Arcane launched |
 | `arcane_unavailable` | The Arcane desktop app is not running |
 | `not_owned` | The signed-in account does not own the title. Grant it in the portal, or disable DRM on the title |
 | `feature_unavailable` | The desktop app predates the route — update it |

@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# PR check: releasing titles must bump Cargo.toml; others must leave it unchanged.
 # Usage: check-version-bump.sh "<pr title>" <base-ref>
-# Example: check-version-bump.sh "feat: add tickets" origin/main
 set -euo pipefail
 
 TITLE="${1:-}"

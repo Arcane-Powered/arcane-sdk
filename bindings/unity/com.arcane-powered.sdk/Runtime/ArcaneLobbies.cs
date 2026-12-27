@@ -9,101 +9,39 @@ using ArcanePowered.Native;
 
 namespace ArcanePowered
 {
-    /// <summary>
-    /// Lobbies and invitations. Reached through <see cref="Arcane.Lobbies"/>.
-    /// </summary>
-    /// <remarks>
-    /// Arcane hosts the lobby, the membership and the join code; connecting the
-    /// players is your netcode's job. Every method here except
-    /// <see cref="PollEvents"/> and <see cref="LaunchJoinCode"/> makes one
-    /// synchronous loopback call — never call them from <c>Update</c>; the
-    /// <c>…Async</c> twins run them on a background thread.
-    ///
-    /// The first lobby call arms the SDK's background thread, which from then on
-    /// polls Arcane for events every five seconds.
-    /// </remarks>
+    /// <summary>Arcane hosts the lobby and join code; connecting players is your netcode. Calls block (not from Update), except PollEvents and an already read LaunchJoinCode. Events are raised on the main thread while <see cref="ArcaneSettings.PumpLobbyEvents"/> is on.</summary>
     public sealed class ArcaneLobbies
     {
         internal ArcaneLobbies()
         {
         }
 
-        /// <summary>A friend invited this player to their lobby.</summary>
-        /// <remarks>
-        /// Raised on Unity's main thread by <see cref="ArcaneRuntime"/> while
-        /// <see cref="ArcaneSettings.PumpLobbyEvents"/> is on. With the pump
-        /// off, drain the queue yourself with <see cref="PollEvents"/>.
-        /// </remarks>
         public event Action<ArcaneLobbyEvent> InviteReceived;
 
-        /// <summary>Somebody joined a lobby this player is in — connect to their payload.</summary>
-        /// <remarks>Raised on Unity's main thread, like <see cref="InviteReceived"/>.</remarks>
+        /// <summary>Connect to the new member's payload.</summary>
         public event Action<ArcaneLobbyEvent> MemberJoined;
 
-        /// <summary>Somebody left.</summary>
-        /// <remarks>Raised on Unity's main thread, like <see cref="InviteReceived"/>.</remarks>
         public event Action<ArcaneLobbyEvent> MemberLeft;
 
-        /// <summary>
-        /// The lobby is over: the host closed it, or left or lost their session in a
-        /// <see cref="ArcaneHostLeave.Close"/> lobby.
-        /// </summary>
-        /// <remarks>Raised on Unity's main thread, like <see cref="InviteReceived"/>.</remarks>
+        /// <summary>Host closed it, or left or lost their session in a <see cref="ArcaneHostLeave.Close"/> lobby.</summary>
         public event Action<ArcaneLobbyEvent> LobbyClosed;
 
-        /// <summary>The host changed the lobby's metadata — read <see cref="ArcaneLobbyEvent.Metadata"/>.</summary>
-        /// <remarks>Raised on Unity's main thread, like <see cref="InviteReceived"/>.</remarks>
+        /// <summary>Lobby metadata changed.</summary>
         public event Action<ArcaneLobbyEvent> LobbyUpdated;
 
-        /// <summary>
-        /// The host left a <see cref="ArcaneHostLeave.Transfer"/> lobby —
-        /// <see cref="ArcaneLobbyEvent.UserId"/> is the new host, possibly this
-        /// player. <see cref="MemberLeft"/> for the old host was raised first.
-        /// </summary>
-        /// <remarks>
-        /// Raised on Unity's main thread, like <see cref="InviteReceived"/>. The coop
-        /// network runs through the host, so it closes with the reason
-        /// <c>host_changed</c>: open it again on the same lobby. The state of the
-        /// match is the game's own business.
-        /// </remarks>
+        /// <summary>New host of a Transfer lobby. The coop network closes (<c>host_changed</c>): reopen it.</summary>
         public event Action<ArcaneLobbyEvent> HostChanged;
 
-        /// <summary>
-        /// Arcane dropped events before this client fetched them: re-read the
-        /// lobbies you are in with <see cref="Get"/> instead of trusting what
-        /// the earlier events built up.
-        /// </summary>
-        /// <remarks>Raised on Unity's main thread, like <see cref="InviteReceived"/>.</remarks>
+        /// <summary>Events were lost: re-read your lobbies with <see cref="Get"/>.</summary>
         public event Action<ArcaneLobbyEvent> ResyncRequested;
 
-        /// <summary>
-        /// The join code this game was launched with, when the player started it
-        /// from a friend's "Join" in the launcher. <see langword="null"/> when
-        /// there is none.
-        /// </summary>
-        /// <remarks>
-        /// Read from the desktop app on the first call and cached for the
-        /// process, so checking it once at boot is enough.
-        /// </remarks>
+        /// <summary>Code from a friend's "Join" in the launcher, or null.</summary>
         public string LaunchJoinCode
         {
             get { return ArcaneCall.ReadValue(ArcaneNative.arcane_sdk_launch_join_code, 16); }
         }
 
-        // --- Create and join ----------------------------------------------
-
-        /// <summary>
-        /// Open a lobby with this player as its host, answering
-        /// <see langword="false"/> instead of throwing.
-        /// </summary>
-        /// <param name="maxPlayers">Capacity, 1 to 255, host included.</param>
-        /// <param name="visibility">Who can join.</param>
-        /// <param name="payload">
-        /// Your connection blob — an endpoint, a relay token, whatever your
-        /// netcode needs — at most <see cref="ArcaneLobby.MaxPayloadBytes"/>
-        /// bytes. <see langword="null"/> for none. The wrapper base64-encodes it
-        /// for you.
-        /// </param>
+        /// <summary>Hosts a lobby for 2 to 64 players, host included. Payload: your connection blob, max <see cref="ArcaneLobby.MaxPayloadBytes"/> bytes, or null.</summary>
         public bool TryCreate(
             int maxPlayers,
             ArcaneLobbyVisibility visibility,
@@ -138,7 +76,6 @@ namespace ArcanePowered
                 false);
         }
 
-        /// <summary>Open a lobby, throwing <see cref="ArcaneException"/> on failure.</summary>
         public ArcaneLobby Create(int maxPlayers, ArcaneLobbyVisibility visibility, byte[] payload)
         {
             ArcaneLobby lobby;
@@ -151,13 +88,7 @@ namespace ArcanePowered
             return lobby;
         }
 
-        /// <summary>Open a lobby on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="null"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="Create(int, ArcaneLobbyVisibility, byte[])"/>; null on failure.</summary>
         public Task<ArcaneLobby> CreateAsync(int maxPlayers, ArcaneLobbyVisibility visibility, byte[] payload)
         {
             return Task.Run(() =>
@@ -169,11 +100,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// Open a lobby from <paramref name="options"/> — the form that takes a
-        /// public visibility and metadata — answering <see langword="false"/>
-        /// instead of throwing.
-        /// </summary>
+        /// <summary>Hosts a lobby; supports public visibility and metadata.</summary>
         public bool TryCreate(ArcaneLobbyOptions options, out ArcaneLobby lobby, out ArcaneError error)
         {
             lobby = null;
@@ -227,7 +154,6 @@ namespace ArcanePowered
                 false);
         }
 
-        /// <summary>Open a lobby from options, throwing <see cref="ArcaneException"/> on failure.</summary>
         public ArcaneLobby Create(ArcaneLobbyOptions options)
         {
             ArcaneLobby lobby;
@@ -240,13 +166,7 @@ namespace ArcanePowered
             return lobby;
         }
 
-        /// <summary>Open a lobby from options on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="null"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="Create(ArcaneLobbyOptions)"/>; null on failure.</summary>
         public Task<ArcaneLobby> CreateAsync(ArcaneLobbyOptions options)
         {
             return Task.Run(() =>
@@ -258,14 +178,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// List the open public lobbies of this game, answering
-        /// <see langword="false"/> instead of throwing.
-        /// </summary>
-        /// <remarks>
-        /// Lobbies hosted by a friend come first, then the newest. Pass
-        /// <see langword="null"/> for no filter, free slots only, 20 results.
-        /// </remarks>
+        /// <summary>Open public lobbies, friends' first then newest. Null query: free slots only, 20 results.</summary>
         public bool TrySearch(ArcaneLobbyQuery query, out ArcaneLobbySummary[] lobbies, out ArcaneError error)
         {
             lobbies = Array.Empty<ArcaneLobbySummary>();
@@ -313,7 +226,6 @@ namespace ArcanePowered
             return true;
         }
 
-        /// <summary>List the open public lobbies, throwing on failure.</summary>
         public ArcaneLobbySummary[] Search(ArcaneLobbyQuery query)
         {
             ArcaneLobbySummary[] lobbies;
@@ -326,13 +238,7 @@ namespace ArcanePowered
             return lobbies;
         }
 
-        /// <summary>List the open public lobbies on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers an empty array and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="Search"/>; empty array on failure.</summary>
         public Task<ArcaneLobbySummary[]> SearchAsync(ArcaneLobbyQuery query)
         {
             return Task.Run(() =>
@@ -344,14 +250,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// Replace the metadata of a lobby this player hosts, answering
-        /// <see langword="false"/> instead of throwing.
-        /// </summary>
-        /// <remarks>
-        /// The whole set, not a patch: an empty dictionary clears it. The other
-        /// members get <see cref="LobbyUpdated"/>.
-        /// </remarks>
+        /// <summary>Host only. Replaces the whole set; empty clears it.</summary>
         public bool TrySetMetadata(
             string lobbyId,
             IDictionary<string, string> metadata,
@@ -384,7 +283,6 @@ namespace ArcanePowered
                 false);
         }
 
-        /// <summary>Replace a lobby's metadata, throwing on failure.</summary>
         public ArcaneLobby SetMetadata(string lobbyId, IDictionary<string, string> metadata)
         {
             ArcaneLobby lobby;
@@ -397,13 +295,7 @@ namespace ArcanePowered
             return lobby;
         }
 
-        /// <summary>Replace a lobby's metadata on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="null"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="SetMetadata"/>; null on failure.</summary>
         public Task<ArcaneLobby> SetMetadataAsync(string lobbyId, IDictionary<string, string> metadata)
         {
             return Task.Run(() =>
@@ -415,10 +307,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// Join a lobby by id — what an invite carries — answering
-        /// <see langword="false"/> instead of throwing.
-        /// </summary>
+        /// <summary>Joins by the id an invite carries.</summary>
         public bool TryJoin(string lobbyId, byte[] payload, out ArcaneLobby lobby, out ArcaneError error)
         {
             lobby = null;
@@ -443,7 +332,6 @@ namespace ArcanePowered
                 false);
         }
 
-        /// <summary>Join a lobby by id, throwing on failure.</summary>
         public ArcaneLobby Join(string lobbyId, byte[] payload)
         {
             ArcaneLobby lobby;
@@ -456,13 +344,7 @@ namespace ArcanePowered
             return lobby;
         }
 
-        /// <summary>Join a lobby by id on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="null"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="Join"/>; null on failure.</summary>
         public Task<ArcaneLobby> JoinAsync(string lobbyId, byte[] payload)
         {
             return Task.Run(() =>
@@ -474,11 +356,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// Join the lobby a six-character code points at, answering
-        /// <see langword="false"/> instead of throwing.
-        /// </summary>
-        /// <remarks>The code is uppercased before it is checked.</remarks>
+        /// <summary>Joins by six-character code, case-insensitive.</summary>
         public bool TryJoinByCode(string joinCode, byte[] payload, out ArcaneLobby lobby, out ArcaneError error)
         {
             lobby = null;
@@ -505,7 +383,6 @@ namespace ArcanePowered
                 false);
         }
 
-        /// <summary>Join by code, throwing on failure.</summary>
         public ArcaneLobby JoinByCode(string joinCode, byte[] payload)
         {
             ArcaneLobby lobby;
@@ -518,13 +395,7 @@ namespace ArcanePowered
             return lobby;
         }
 
-        /// <summary>Join by code on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="null"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="JoinByCode"/>; null on failure.</summary>
         public Task<ArcaneLobby> JoinByCodeAsync(string joinCode, byte[] payload)
         {
             return Task.Run(() =>
@@ -536,15 +407,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// Read a lobby as Arcane knows it right now, joining nothing and
-        /// leaving nothing.
-        /// </summary>
-        /// <remarks>
-        /// This is what a <see cref="ArcaneLobbyEventType.Resync"/> asks you to
-        /// do, and what to reach for whenever you would rather ask than replay
-        /// events.
-        /// </remarks>
+        /// <summary>Reads a lobby without joining or leaving it.</summary>
         public bool TryGet(string lobbyId, out ArcaneLobby lobby, out ArcaneError error)
         {
             lobby = null;
@@ -562,7 +425,6 @@ namespace ArcanePowered
                 out error);
         }
 
-        /// <summary>Read a lobby, throwing on failure.</summary>
         public ArcaneLobby Get(string lobbyId)
         {
             ArcaneLobby lobby;
@@ -575,13 +437,7 @@ namespace ArcanePowered
             return lobby;
         }
 
-        /// <summary>Read a lobby on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="null"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="Get"/>; null on failure.</summary>
         public Task<ArcaneLobby> GetAsync(string lobbyId)
         {
             return Task.Run(() =>
@@ -593,9 +449,7 @@ namespace ArcanePowered
             });
         }
 
-        // --- Membership ----------------------------------------------------
-
-        /// <summary>Invite one friend, answering <see langword="false"/> instead of throwing.</summary>
+        /// <summary>Invites one friend.</summary>
         public bool TryInvite(string lobbyId, string toUserId, out ArcaneError error)
         {
             if (string.IsNullOrEmpty(lobbyId) || string.IsNullOrEmpty(toUserId))
@@ -613,7 +467,6 @@ namespace ArcanePowered
                 out error);
         }
 
-        /// <summary>Invite one friend, throwing on failure.</summary>
         public void Invite(string lobbyId, string toUserId)
         {
             ArcaneError error;
@@ -623,13 +476,7 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>Invite one friend on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="false"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="Invite"/>; false on failure.</summary>
         public Task<bool> InviteAsync(string lobbyId, string toUserId)
         {
             return Task.Run(() =>
@@ -639,12 +486,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// Leave a lobby, answering <see langword="false"/> instead of throwing.
-        /// The host of a <see cref="ArcaneHostLeave.Close"/> lobby ends it; in a
-        /// <see cref="ArcaneHostLeave.Transfer"/> lobby the longest-standing member
-        /// becomes host.
-        /// </summary>
+        /// <summary>A Close lobby ends if the host leaves; a Transfer lobby passes to the longest-standing member.</summary>
         public bool TryLeave(string lobbyId, out ArcaneError error)
         {
             if (string.IsNullOrEmpty(lobbyId))
@@ -659,7 +501,6 @@ namespace ArcanePowered
                 out error);
         }
 
-        /// <summary>Leave a lobby, throwing on failure.</summary>
         public void Leave(string lobbyId)
         {
             ArcaneError error;
@@ -669,13 +510,7 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>Leave a lobby on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="false"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="Leave"/>; false on failure.</summary>
         public Task<bool> LeaveAsync(string lobbyId)
         {
             return Task.Run(() =>
@@ -685,11 +520,7 @@ namespace ArcanePowered
             });
         }
 
-        /// <summary>
-        /// Close a lobby this player hosts, answering <see langword="false"/>
-        /// instead of throwing. Its members get a
-        /// <see cref="ArcaneLobbyEventType.LobbyClosed"/> event.
-        /// </summary>
+        /// <summary>Host only: ends the lobby for everyone.</summary>
         public bool TryClose(string lobbyId, out ArcaneError error)
         {
             if (string.IsNullOrEmpty(lobbyId))
@@ -704,7 +535,6 @@ namespace ArcanePowered
                 out error);
         }
 
-        /// <summary>Close a lobby you host, throwing on failure.</summary>
         public void Close(string lobbyId)
         {
             ArcaneError error;
@@ -714,13 +544,7 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>Close a lobby you host, on a background thread.</summary>
-        /// <remarks>
-        /// Completes off Unity's main thread, so hand the result back with
-        /// <see cref="Arcane.RunOnMainThread"/> before you touch the scene. A failure
-        /// answers <see langword="false"/> and leaves the reason in <see cref="Arcane.LastError"/> —
-        /// use the <c>Try…</c> form to be handed the error itself.
-        /// </remarks>
+        /// <summary>Background <see cref="Close"/>; false on failure.</summary>
         public Task<bool> CloseAsync(string lobbyId)
         {
             return Task.Run(() =>
@@ -730,19 +554,7 @@ namespace ArcanePowered
             });
         }
 
-        // --- Events --------------------------------------------------------
-
-        /// <summary>
-        /// Take the lobby events collected since the last call, oldest first.
-        /// </summary>
-        /// <remarks>
-        /// Memory only — the SDK's background thread does the polling — so this
-        /// is cheap enough to call once a second. It <em>drains</em> the queue:
-        /// let <see cref="ArcaneRuntime"/> pump it and subscribe to
-        /// <see cref="InviteReceived"/> and friends, or turn
-        /// <see cref="ArcaneSettings.PumpLobbyEvents"/> off and call this
-        /// yourself — doing both means each event reaches only one of them.
-        /// </remarks>
+        /// <summary>Drains the queue (memory only). With <see cref="ArcaneSettings.PumpLobbyEvents"/> on the runtime drains it too, and each event reaches only one of you.</summary>
         public ArcaneLobbyEvent[] PollEvents()
         {
             ArcaneJson root;
@@ -765,10 +577,6 @@ namespace ArcanePowered
             return events.ToArray();
         }
 
-        /// <summary>
-        /// Drain the queue and raise the C# events. Called by
-        /// <see cref="ArcaneRuntime"/> on the main thread.
-        /// </summary>
         internal void PumpEvents()
         {
             foreach (var lobbyEvent in PollEvents())
@@ -805,11 +613,6 @@ namespace ArcanePowered
             }
         }
 
-        /// <summary>
-        /// Raise one handler chain. A subscriber that throws must not swallow
-        /// the events queued behind it, so the failure is reported and the pump
-        /// carries on.
-        /// </summary>
         private static void Raise(Action<ArcaneLobbyEvent> handler, ArcaneLobbyEvent lobbyEvent)
         {
             if (handler == null)
@@ -826,8 +629,6 @@ namespace ArcanePowered
                 ArcaneLog.Exception(exception);
             }
         }
-
-        // --- Plumbing ------------------------------------------------------
 
         private static bool ReadLobby(
             ArcaneBuffer.Getter getter,
@@ -979,8 +780,7 @@ namespace ArcanePowered
 
             if (payload == null || payload.Length == 0)
             {
-                // A null pointer is how the C ABI spells "no payload"; an empty
-                // array would encode to an empty string, which is not the same.
+                // The C ABI spells "no payload" as null, not as an empty string.
                 encoded = null;
                 return true;
             }

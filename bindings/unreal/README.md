@@ -15,6 +15,34 @@ Native C++ and Blueprint plugin for Unreal Engine (**UE 4.27 → UE 5.x**) on **
 3. Enable **Arcane Powered SDK** in *Edit → Plugins* and restart the editor.
 4. Access `UArcaneSubsystem` from C++ (`GetGameInstance()->GetSubsystem<UArcaneSubsystem>()`) or Blueprint (**Get ArcaneSubsystem** / **Arcane** async nodes).
 
+## Starting the SDK
+
+Declare your game id in code, before `Super::Init()` in your game instance:
+
+```cpp
+UArcaneSubsystem::DeclareGame(TEXT("your-game-id"));
+```
+
+A Blueprint-only project calls `TryInitialize` with the id instead.
+
+Then block the game on any failure. A disconnected DRM-free client is initialised, so it plays.
+
+```cpp
+UArcaneSubsystem* Arcane = GetGameInstance()->GetSubsystem<UArcaneSubsystem>();
+if (!Arcane || !Arcane->IsInitialized())
+{
+    ShowBlocked();
+    return;
+}
+```
+
+## Titles sold without DRM
+
+There is nothing to do: Arcane adds a proof file to the install folder. Without
+Arcane the game still runs, `GetDisconnectedReason` says why, and online calls
+and saves fail. Keep your own local save. A copy sold outside Arcane has no
+proof file.
+
 ## Fab packaging
 
 `ArcanePowered/` includes `Config/FilterPlugin.ini` and `Resources/Icon128.png` and follows Epic Fab's plugin layout. To build a Fab-ready archive:

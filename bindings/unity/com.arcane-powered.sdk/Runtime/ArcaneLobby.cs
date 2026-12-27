@@ -5,59 +5,43 @@ using ArcanePowered.Json;
 
 namespace ArcanePowered
 {
-    /// <summary>Who can find and join a lobby. Only a public lobby is ever listed.</summary>
+    /// <summary>Only a Public lobby is listed by search.</summary>
     public enum ArcaneLobbyVisibility
     {
-        /// <summary>The host's friends see it in the launcher and can join. No join code is issued.</summary>
+        /// <summary>Friends join from the launcher.</summary>
         Friends = 0,
 
-        /// <summary>Only players who have the six-character join code can join.</summary>
+        /// <summary>Only players with the six-character code can join.</summary>
         Code = 1,
 
-        /// <summary>Both: friends see it, and the code works for anyone who has it.</summary>
+        /// <summary>Friends, or anyone with the code.</summary>
         FriendsAndCode = 2,
 
-        /// <summary>
-        /// Every player who owns the game finds it with
-        /// <see cref="ArcaneLobbies.Search(ArcaneLobbyQuery)"/> and joins it by
-        /// id; the host's friends see it in the launcher too.
-        /// </summary>
+        /// <summary>Any owner finds it by search and joins by id; friends see it in the launcher.</summary>
         Public = 3,
     }
 
-    /// <summary>What happens to a lobby when its host leaves, or their play session ends.</summary>
-    /// <remarks>
-    /// Chosen once, in <see cref="ArcaneLobbyOptions.HostLeave"/>.
-    /// <see cref="ArcaneLobbies.Close(string)"/> always ends the lobby, whatever this says.
-    /// </remarks>
+    /// <summary>What happens when the host leaves or their session ends. <see cref="ArcaneLobbies.Close(string)"/> always ends the lobby.</summary>
     public enum ArcaneHostLeave
     {
-        /// <summary>The lobby ends: every member gets <see cref="ArcaneLobbyEventType.LobbyClosed"/>. The default.</summary>
+        /// <summary>The lobby ends. Default.</summary>
         Close = 0,
 
-        /// <summary>
-        /// The longest-standing member still in the game becomes host. The
-        /// members get <see cref="ArcaneLobbyEventType.MemberLeft"/> for the old
-        /// host, then <see cref="ArcaneLobbyEventType.HostChanged"/>. With nobody
-        /// left, the lobby closes.
-        /// </summary>
+        /// <summary>Longest-standing member becomes host: MemberLeft, then HostChanged. Closes if nobody is left.</summary>
         Transfer = 1,
     }
 
-    /// <summary>One player in a lobby, with the connection blob their game published.</summary>
     public sealed class ArcaneLobbyMember
     {
         private ArcaneLobbyMember()
         {
         }
 
-        /// <summary>Their Arcane account id.</summary>
         public string UserId { get; private set; }
 
-        /// <summary>Their display name on Arcane.</summary>
         public string Pseudo { get; private set; }
 
-        /// <summary>Whatever their copy of the game passed when it created or joined the lobby.</summary>
+        /// <summary>What their game passed on create or join.</summary>
         public byte[] Payload { get; private set; }
 
         internal static ArcaneLobbyMember FromJson(ArcaneJson node)
@@ -71,52 +55,33 @@ namespace ArcanePowered
         }
     }
 
-    /// <summary>
-    /// A lobby as Arcane knows it, right after a create, a join or a read.
-    /// </summary>
-    /// <remarks>
-    /// A snapshot, not a live view: players who arrive later come through the
-    /// lobby events as <see cref="ArcaneLobbyEventType.MemberJoined"/>. Arcane
-    /// hosts the lobby and the join code; the connection itself is your
-    /// netcode's business, and the payloads are bytes Arcane never reads.
-    /// </remarks>
+    /// <summary>A snapshot; later changes arrive as lobby events.</summary>
     public sealed class ArcaneLobby
     {
-        /// <summary>The largest connection blob Arcane accepts, before base64.</summary>
+        /// <summary>Before base64.</summary>
         public const int MaxPayloadBytes = 4096;
 
         private ArcaneLobby()
         {
         }
 
-        /// <summary>Arcane's id for the lobby — what invite, leave and close take.</summary>
         public string LobbyId { get; private set; }
 
-        /// <summary>
-        /// The six-character code to show the player, or <see langword="null"/>
-        /// for a friends-only lobby and for a member who is not the host.
-        /// </summary>
+        /// <summary>May be null.</summary>
         public string JoinCode { get; private set; }
 
-        /// <summary>The Arcane account hosting the lobby.</summary>
         public string HostUserId { get; private set; }
 
-        /// <summary>The host's connection blob — what a joining player connects to.</summary>
+        /// <summary>What a joining player connects to.</summary>
         public byte[] HostPayload { get; private set; }
 
-        /// <summary>Everyone in the lobby right now, host included.</summary>
         public ArcaneLobbyMember[] Members { get; private set; }
 
-        /// <summary>The capacity the host asked for.</summary>
         public int MaxPlayers { get; private set; }
 
-        /// <summary>The host's searchable key/value pairs: a mode, a map, a region.</summary>
         public IReadOnlyDictionary<string, string> Metadata { get; private set; }
 
-        /// <summary>
-        /// What happens when the host leaves. <see cref="ArcaneHostLeave.Close"/>
-        /// when Arcane does not say, as with a desktop app that predates it.
-        /// </summary>
+        /// <summary>Close when Arcane does not say (older desktop app).</summary>
         public ArcaneHostLeave HostLeave { get; private set; }
 
         internal static ArcaneLobby FromJson(ArcaneJson root)
@@ -157,10 +122,7 @@ namespace ArcanePowered
             return metadata;
         }
 
-        /// <summary>
-        /// Decode a payload the SDK wrote. A blob Arcane could not encode comes
-        /// back empty rather than throwing into the caller's frame.
-        /// </summary>
+        // A bad blob decodes to empty rather than throwing into the game frame.
         internal static byte[] DecodePayload(string base64)
         {
             if (string.IsNullOrEmpty(base64))
@@ -179,94 +141,58 @@ namespace ArcanePowered
         }
     }
 
-    /// <summary>What kind of thing happened in a lobby.</summary>
     public enum ArcaneLobbyEventType
     {
-        /// <summary>An event type this package does not know — ignore it.</summary>
+        /// <summary>Ignore it.</summary>
         Unknown = 0,
 
-        /// <summary>A friend invited this player to their lobby.</summary>
         Invite,
 
-        /// <summary>Somebody joined a lobby this player is in.</summary>
         MemberJoined,
 
-        /// <summary>Somebody left. When it was the host of a transfer lobby, <see cref="HostChanged"/> follows.</summary>
+        /// <summary>When the host of a Transfer lobby leaves, <see cref="HostChanged"/> follows.</summary>
         MemberLeft,
 
-        /// <summary>
-        /// The lobby is over: the host closed it, or left or lost their session
-        /// in a <see cref="ArcaneHostLeave.Close"/> lobby, or left a
-        /// <see cref="ArcaneHostLeave.Transfer"/> lobby with nobody behind.
-        /// </summary>
+        /// <summary>Host closed it, left or dropped from a Close lobby, or left a Transfer lobby with nobody behind.</summary>
         LobbyClosed,
 
-        /// <summary>The host changed the lobby's metadata.</summary>
         LobbyUpdated,
 
-        /// <summary>
-        /// Arcane dropped events before this client fetched them. Re-read the
-        /// lobbies you are in with <see cref="ArcaneLobbies.Get"/>.
-        /// </summary>
+        /// <summary>Events were lost: re-read your lobbies with <see cref="ArcaneLobbies.Get"/>.</summary>
         Resync,
 
-        /// <summary>
-        /// The host left a <see cref="ArcaneHostLeave.Transfer"/> lobby:
-        /// <see cref="ArcaneLobbyEvent.UserId"/> is the new host, possibly this
-        /// player. <see cref="MemberLeft"/> for the old host came first.
-        /// </summary>
-        /// <remarks>
-        /// The coop network runs through the host, so it closes with the reason
-        /// <c>host_changed</c>: open it again on the same lobby. The state of the
-        /// match is the game's own business.
-        /// </remarks>
+        /// <summary><see cref="ArcaneLobbyEvent.UserId"/> is the new host. The coop network closes (<c>host_changed</c>): reopen it.</summary>
         HostChanged,
     }
 
-    /// <summary>
-    /// Something that happened in a lobby this player is in, or an invitation.
-    /// </summary>
-    /// <remarks>
-    /// Which fields carry a value depends on <see cref="Type"/>:
-    /// <see cref="ArcaneLobbyEventType.Invite"/> has
-    /// <see cref="JoinCode"/>, <see cref="FromUserId"/> and
-    /// <see cref="Pseudo"/>; <see cref="ArcaneLobbyEventType.MemberJoined"/>
-    /// has <see cref="UserId"/>, <see cref="Pseudo"/> and
-    /// <see cref="Payload"/>; <see cref="ArcaneLobbyEventType.MemberLeft"/> has
-    /// <see cref="UserId"/>; <see cref="ArcaneLobbyEventType.HostChanged"/> has
-    /// <see cref="UserId"/>, the new host;
-    /// <see cref="ArcaneLobbyEventType.LobbyUpdated"/> has
-    /// <see cref="Metadata"/>; <see cref="ArcaneLobbyEventType.Resync"/> has no
-    /// <see cref="LobbyId"/> at all, because it is about all of them.
-    /// </remarks>
+    /// <summary>A lobby event or invite. Which fields are set depends on <see cref="Type"/>.</summary>
     public sealed class ArcaneLobbyEvent
     {
         private ArcaneLobbyEvent()
         {
         }
 
-        /// <summary>Which event this is.</summary>
         public ArcaneLobbyEventType Type { get; private set; }
 
-        /// <summary>The lobby it is about, or <see langword="null"/> for a resync.</summary>
+        /// <summary>Null on Resync.</summary>
         public string LobbyId { get; private set; }
 
-        /// <summary>The join code that came with an invite, when the lobby issues one.</summary>
+        /// <summary>On Invite, if the lobby has one.</summary>
         public string JoinCode { get; private set; }
 
-        /// <summary>Who sent the invite.</summary>
+        /// <summary>On Invite.</summary>
         public string FromUserId { get; private set; }
 
-        /// <summary>Who joined or left, or who became host on a <see cref="ArcaneLobbyEventType.HostChanged"/>.</summary>
+        /// <summary>On MemberJoined, MemberLeft, HostChanged (the new host).</summary>
         public string UserId { get; private set; }
 
-        /// <summary>The display name of the player this event is about.</summary>
+        /// <summary>On Invite and MemberJoined.</summary>
         public string Pseudo { get; private set; }
 
-        /// <summary>The connection blob of the player who joined — connect to it.</summary>
+        /// <summary>On MemberJoined: connect to it.</summary>
         public byte[] Payload { get; private set; }
 
-        /// <summary>The lobby's new metadata, on a <see cref="ArcaneLobbyEventType.LobbyUpdated"/>.</summary>
+        /// <summary>On LobbyUpdated.</summary>
         public IReadOnlyDictionary<string, string> Metadata { get; private set; }
 
         internal static ArcaneLobbyEvent FromJson(ArcaneJson node)
@@ -300,79 +226,60 @@ namespace ArcanePowered
         }
     }
 
-    /// <summary>What <see cref="ArcaneLobbies.Create(ArcaneLobbyOptions)"/> opens.</summary>
+    /// <summary>Options for <see cref="ArcaneLobbies.Create(ArcaneLobbyOptions)"/>.</summary>
     public sealed class ArcaneLobbyOptions
     {
-        /// <summary>At most this many metadata pairs on one lobby.</summary>
         public const int MaxMetadataPairs = 16;
 
-        /// <summary>Capacity, host included: 2 to 64.</summary>
+        /// <summary>2 to 64, host included.</summary>
         public int MaxPlayers { get; set; } = 4;
 
-        /// <summary>Who can find and join it.</summary>
         public ArcaneLobbyVisibility Visibility { get; set; } = ArcaneLobbyVisibility.Friends;
 
-        /// <summary>
-        /// Your connection blob, at most <see cref="ArcaneLobby.MaxPayloadBytes"/>
-        /// bytes, or <see langword="null"/> for none.
-        /// </summary>
+        /// <summary>Max <see cref="ArcaneLobby.MaxPayloadBytes"/> bytes, or null.</summary>
         public byte[] Payload { get; set; }
 
-        /// <summary>
-        /// Searchable key/value pairs. Keys are 1–32 characters of a–z, 0–9,
-        /// and <c>_</c>; values at most 128 characters.
-        /// </summary>
+        /// <summary>Keys: 1-32 chars of a-z, 0-9, _. Values: max 128 chars.</summary>
         public IDictionary<string, string> Metadata { get; set; } = new Dictionary<string, string>();
 
-        /// <summary>
-        /// What happens to the lobby when its host leaves:
-        /// <see cref="ArcaneHostLeave.Close"/> by default.
-        /// </summary>
         public ArcaneHostLeave HostLeave { get; set; } = ArcaneHostLeave.Close;
     }
 
     /// <summary>What <see cref="ArcaneLobbies.Search(ArcaneLobbyQuery)"/> looks for.</summary>
     public sealed class ArcaneLobbyQuery
     {
-        /// <summary>The most lobbies one search answers.</summary>
         public const int MaxResults = 50;
 
-        /// <summary>Metadata a lobby must carry, every pair matched exactly.</summary>
+        /// <summary>Every pair must match exactly.</summary>
         public IDictionary<string, string> Filters { get; set; } = new Dictionary<string, string>();
 
-        /// <summary>Leave full lobbies out. On by default.</summary>
+        /// <summary>Excludes full lobbies.</summary>
         public bool HasFreeSlot { get; set; } = true;
 
-        /// <summary>How many lobbies to return, 1 to <see cref="MaxResults"/>.</summary>
+        /// <summary>1 to <see cref="MaxResults"/>.</summary>
         public int Limit { get; set; } = 20;
     }
 
-    /// <summary>One public lobby a search found. Join it with <see cref="ArcaneLobbies.Join"/>.</summary>
     public sealed class ArcaneLobbySummary
     {
         private ArcaneLobbySummary()
         {
         }
 
-        /// <summary>The id to join it with.</summary>
         public string LobbyId { get; private set; }
 
-        /// <summary>The Arcane account hosting it.</summary>
         public string HostUserId { get; private set; }
 
-        /// <summary>The host's display name.</summary>
         public string HostPseudo { get; private set; }
 
-        /// <summary>How many players are in it, host included.</summary>
+        /// <summary>Player count, host included.</summary>
         public int Members { get; private set; }
 
-        /// <summary>Its capacity.</summary>
         public int MaxPlayers { get; private set; }
 
-        /// <summary>The host's key/value pairs.</summary>
         public IReadOnlyDictionary<string, string> Metadata { get; private set; }
 
-        /// <summary>Whether the host is one of this player's friends. Friends come first.</summary>
+        /// <summary>Friends' lobbies come first.</summary>
         public bool HostIsFriend { get; private set; }
 
         internal static ArcaneLobbySummary FromJson(ArcaneJson node)

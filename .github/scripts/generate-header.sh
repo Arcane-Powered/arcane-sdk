@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Generate include/arcane_sdk.h from the Rust FFI surface.
-#
-# Requires cbindgen 0.29.4 (pinned; same as .github/workflows/ci.yml).
-#   cargo install cbindgen --version 0.29.4 --locked
+# Needs: cargo install cbindgen --version 0.29.4 --locked (same pin as ci.yml)
 set -euo pipefail
 
 EXPECTED_CBINDGEN_VERSION="0.29.4"
@@ -26,7 +23,7 @@ fi
 mkdir -p include
 cbindgen --config cbindgen.toml --crate arcane-sdk --output include/arcane_sdk.h
 
-# cbindgen sometimes prefixes declarations with a stray space after block comments.
+# cbindgen can leave a stray space before declarations.
 tmp="$(mktemp)"
 sed -E 's/^ (int|void|long|char|bool|size_t|const|unsigned) /\1 /g' include/arcane_sdk.h >"$tmp"
 mv "$tmp" include/arcane_sdk.h

@@ -6,10 +6,6 @@ using NUnit.Framework;
 
 namespace ArcanePowered.Tests
 {
-    /// <summary>
-    /// The documents in these tests are the ones the C ABI reference documents,
-    /// verbatim — if the SDK ever changes shape, this is where it shows.
-    /// </summary>
     public sealed class ArcaneModelTests
     {
         [Test]

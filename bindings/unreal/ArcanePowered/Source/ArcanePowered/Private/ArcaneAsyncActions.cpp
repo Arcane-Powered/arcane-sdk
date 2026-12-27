@@ -34,8 +34,6 @@ namespace
 	}
 }
 
-// ── UnlockAchievementAsync ──────────────────────────────────────────────────
-
 UArcaneUnlockAchievementAsync* UArcaneUnlockAchievementAsync::UnlockAchievementAsync(UObject* WorldContextObject, const FString& Key)
 {
 	UArcaneUnlockAchievementAsync* Node = NewObject<UArcaneUnlockAchievementAsync>();
@@ -71,8 +69,6 @@ void UArcaneUnlockAchievementAsync::Activate()
 	});
 }
 
-// ── ListAchievementsAsync ───────────────────────────────────────────────────
-
 UArcaneListAchievementsAsync* UArcaneListAchievementsAsync::ListAchievementsAsync(UObject* WorldContextObject)
 {
 	UArcaneListAchievementsAsync* Node = NewObject<UArcaneListAchievementsAsync>();
@@ -106,8 +102,6 @@ void UArcaneListAchievementsAsync::Activate()
 		});
 	});
 }
-
-// ── WriteSaveStringAsync ────────────────────────────────────────────────────
 
 UArcaneWriteSaveAsync* UArcaneWriteSaveAsync::WriteSaveStringAsync(UObject* WorldContextObject, const FString& Slot, const FString& Text)
 {
@@ -146,8 +140,6 @@ void UArcaneWriteSaveAsync::Activate()
 	});
 }
 
-// ── ReadSaveStringAsync ─────────────────────────────────────────────────────
-
 UArcaneReadSaveAsync* UArcaneReadSaveAsync::ReadSaveStringAsync(UObject* WorldContextObject, const FString& Slot)
 {
 	UArcaneReadSaveAsync* Node = NewObject<UArcaneReadSaveAsync>();
@@ -185,8 +177,6 @@ void UArcaneReadSaveAsync::Activate()
 	});
 }
 
-// ── ListSavesAsync ──────────────────────────────────────────────────────────
-
 UArcaneListSavesAsync* UArcaneListSavesAsync::ListSavesAsync(UObject* WorldContextObject)
 {
 	UArcaneListSavesAsync* Node = NewObject<UArcaneListSavesAsync>();
@@ -221,8 +211,6 @@ void UArcaneListSavesAsync::Activate()
 	});
 }
 
-// ── ListFriendsAsync ────────────────────────────────────────────────────────
-
 UArcaneListFriendsAsync* UArcaneListFriendsAsync::ListFriendsAsync(UObject* WorldContextObject)
 {
 	UArcaneListFriendsAsync* Node = NewObject<UArcaneListFriendsAsync>();
@@ -256,8 +244,6 @@ void UArcaneListFriendsAsync::Activate()
 		});
 	});
 }
-
-// ── CreateLobbyAsync ────────────────────────────────────────────────────────
 
 UArcaneCreateLobbyAsync* UArcaneCreateLobbyAsync::CreateLobbyAsync(UObject* WorldContextObject, int32 MaxPlayers, EArcaneLobbyVisibility Visibility, const FString& PayloadBase64)
 {
@@ -298,8 +284,6 @@ void UArcaneCreateLobbyAsync::Activate()
 		});
 	});
 }
-
-// ── JoinLobbyByCodeAsync ────────────────────────────────────────────────────
 
 UArcaneJoinLobbyByCodeAsync* UArcaneJoinLobbyByCodeAsync::JoinLobbyByCodeAsync(UObject* WorldContextObject, const FString& JoinCode, const FString& PayloadBase64)
 {

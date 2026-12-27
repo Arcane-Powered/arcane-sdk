@@ -12,14 +12,14 @@
 
 - **Arcane Powered** — the platform / desktop launcher
 - **Arcane SDK** — the integration layer games link to talk to Arcane Powered (Rust + C ABI)
-- **Game id** — the identifier of a title in the Arcane portal; the Arcane desktop app puts it in `ARCANE_GAME_ID` on the game process, and `ArcaneClient::init` reads it. `init` takes **no argument** — never write that a game passes the id to it
-- **Launch environment** — `ARCANE_GAME_ID` and `ARCANE_USER_ID`, set by the desktop app when it launches a game; a developer sets them by hand for local development
-- **Client** — the `ArcaneClient` a game builds once at launch; holds the `game_id` it was launched with, plus `user_id`, ownership, device hash
+- **Game id** — the identifier of a title in the Arcane portal; the game writes it in code and passes it to `ArcaneClient::init`. The desktop app also puts it in `ARCANE_GAME_ID`, which must match
+- **Launch environment** — `ARCANE_GAME_ID` and `ARCANE_USER_ID`, set by the desktop app when it launches a game
+- **Client** — the `ArcaneClient` a game builds once at launch; holds the `game_id` passed to `init`, plus `user_id`, ownership, device hash
 - **Ownership ticket** — cached JWT proving offline ownership for a title + device (one platform surface)
 - **DRM root** — `{app_data}/Arcane Powered/drm/`
 - **Session** — `session.json` under the DRM root, written by Arcane desktop; names the signed-in account
 - Prefer "platform integration" for the SDK overall; ownership is the default launch check inside `ArcaneClient::init`, not a separate integration step
-- Call the identifier the **game id** — never a "public key". There is one identifier, not two: `game_id()` returns exactly what `ARCANE_GAME_ID` held. Say the portal value is what a developer sets locally, not what a shipped game passes to `init`
+- Call the identifier the **game id** — never a "public key". There is one identifier, not two: `game_id()` returns exactly what was passed to `init`
 - Building the client *is* the ownership check — never imply a second ownership call is needed
 - The client does not revalidate on its own; say so wherever `refresh` is mentioned
 

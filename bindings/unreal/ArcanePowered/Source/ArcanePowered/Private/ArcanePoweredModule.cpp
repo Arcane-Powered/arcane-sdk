@@ -73,6 +73,7 @@ void FArcanePoweredModule::ShutdownModule()
 void FArcanePoweredModule::ClearSymbols()
 {
 	ArcaneInit = nullptr;
+	ArcaneDisconnectedReasonJson = nullptr;
 	ArcaneIsInitialized = nullptr;
 	ArcaneShutdown = nullptr;
 	ArcaneRefresh = nullptr;
@@ -138,14 +139,12 @@ FString FArcanePoweredModule::ResolveNativeLibraryPath() const
 	return FString();
 #endif
 
-	// 1. Staged next to the packaged game executable.
 	const FString NextToBinary = FPaths::Combine(FPlatformProcess::BaseDir(), FileName);
 	if (FPaths::FileExists(NextToBinary))
 	{
 		return NextToBinary;
 	}
 
-	// 2. Inside the plugin's ThirdParty binaries folder (Editor / source builds).
 	if (const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ArcanePowered")))
 	{
 		return FPaths::Combine(
@@ -163,7 +162,8 @@ FString FArcanePoweredModule::ResolveNativeLibraryPath() const
 
 bool FArcanePoweredModule::LoadSymbols()
 {
-	ARCANE_LOAD_SYMBOL(ArcaneInit, "arcane_sdk_init");
+	ARCANE_LOAD_SYMBOL(ArcaneInit, "arcane_sdk_init_game");
+	ARCANE_LOAD_SYMBOL(ArcaneDisconnectedReasonJson, "arcane_sdk_disconnected_reason_json");
 	ARCANE_LOAD_SYMBOL(ArcaneIsInitialized, "arcane_sdk_is_initialized");
 	ARCANE_LOAD_SYMBOL(ArcaneShutdown, "arcane_sdk_shutdown");
 	ARCANE_LOAD_SYMBOL(ArcaneRefresh, "arcane_sdk_refresh");

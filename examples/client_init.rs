@@ -1,23 +1,6 @@
-//! Manual end-to-end check against a real Arcane desktop app.
+//! Manual check against a real Arcane desktop app.
 //!
-//! ```bash
-//! ARCANE_GAME_ID=9a1f8c3e-4b27-4d1a-9f6e-2c8b5d70a413 cargo run --example client_init
-//! ```
-//!
-//! It renders a fake three-second loop calling `frame()`, prints the session
-//! snapshot, then ends the session with `shutdown()`.
-//!
-//! The launch environment, set by Arcane Powered in production and by you when
-//! you run the game by hand:
-//!
-//! - `ARCANE_GAME_ID`       the game id of your title in the Arcane portal
-//! - `ARCANE_USER_ID`       the signed-in account (optional — `session.json` otherwise)
-//!
-//! Useful environment overrides (developer tooling — never set these in a game):
-//!
-//! - `ARCANE_DRM_ROOT`      point the SDK at a throwaway DRM directory
-//! - `ARCANE_SDK_PORT`      talk to a stub or non-default loopback port
-//! - `ARCANE_OFFLINE_ONLY`  never contact or launch Arcane desktop
+//! `cargo run --example client_init -- <game id>`
 
 use std::process::ExitCode;
 use std::thread;
@@ -26,7 +9,8 @@ use std::time::Duration;
 use arcane_sdk::ArcaneClient;
 
 fn main() -> ExitCode {
-    match ArcaneClient::init() {
+    let game_id = std::env::args().nth(1).unwrap_or_default();
+    match ArcaneClient::init(&game_id) {
         Ok(client) => {
             println!("ownership   {}", client.ownership());
             println!("owned       {}", client.is_owned());

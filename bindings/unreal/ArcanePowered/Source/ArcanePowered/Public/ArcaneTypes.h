@@ -12,7 +12,6 @@ enum class EArcaneErrorCode : uint8
 	PluginMissing,
 	NotInitialized,
 	InvalidArgument,
-	MissingGameId,
 	InvalidGameId,
 	TicketMissing,
 	TicketExpired,
@@ -47,7 +46,6 @@ enum class EArcaneErrorCode : uint8
 	Internal
 };
 
-/** Structured SDK failure returned as a value (matching Rust and Unity). */
 USTRUCT(BlueprintType)
 struct ARCANEPOWERED_API FArcaneError
 {
@@ -182,13 +180,12 @@ enum class EArcaneLobbyVisibility : uint8
 	Public = 3
 };
 
-/** What happens to a lobby when its host leaves, or their play session ends. CloseLobby always ends it. */
+/** Applies when the host leaves or their play session ends. CloseLobby always ends the lobby. */
 UENUM(BlueprintType)
 enum class EArcaneHostLeave : uint8
 {
-	/** The lobby ends: every member gets LobbyClosed. The default. */
 	Close = 0,
-	/** The longest-standing member becomes host (MemberLeft, then HostChanged); LobbyClosed when nobody is left. */
+	/** The longest-standing member becomes host; LobbyClosed when nobody is left. */
 	Transfer = 1
 };
 
@@ -245,7 +242,7 @@ enum class EArcaneLobbyEventType : uint8
 	LobbyClosed,
 	LobbyUpdated,
 	Resync,
-	/** The host left a Transfer lobby: UserId is the new host. The coop network closed with the reason host_changed; open it again on the same lobby. */
+	/** UserId is the new host. The coop network closed (host_changed): open it again. */
 	HostChanged
 };
 
